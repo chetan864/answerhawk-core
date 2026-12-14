@@ -22,7 +22,9 @@ DEFAULTS = {
     "allow_remote": False,   # offline by default
     "repeat": 1,             # asks per question per model; 2+ measures each model's own noise
     "golden_similarity": 0.0,  # 0 = do not judge wording against approved answers
-    "region": "IN",          # IN | US | UK | EU | SG | GENERIC: date order, currency, number style
+    "region": "IN",          # auto | global | IN | US | UK | EU | SG | AE (see regions.py)
+    "notify": None,          # Slack / Teams / webhook address for a verdict-only alert (notify.py)
+    "notify_kind": None,     # slack | teams | json; guessed from the address when left out
 }
 
 
@@ -154,9 +156,22 @@ def load(path: str, overrides: dict | None = None) -> dict:
     if not 1 <= opts["repeat"] <= 20:
         raise ConfigError("options.repeat must be between 1 and 20")
     try:
-        opts["region"] = regions.get(opts["region"]).code
+        reg, how = regions.resolve(opts["region"])
     except regions.RegionError as e:
         raise ConfigError(f"options.region: {e}")
+    opts["region"], opts["region_source"] = reg.code, how
+    apath, approvals = cfg.get("approvals"), None
+    if (overrides or {}).get("approvals"):
+        apath = os.path.abspath(overrides["approvals"])
+    elif apath is None and os.path.exists(os.path.join(base, "approvals.yml")):
+        apath = "approvals.yml"
+    if apath:
+        from . import approvals as approvals_mod
+        apath = _abs(str(apath))
+        try:
+            approvals = approvals_mod.load(apath)
+        except approvals_mod.ApprovalError as e:
+            raise ConfigError(str(e))
     return {
         "name": str(cfg.get("name") or os.path.splitext(os.path.basename(path))[0]),
         "system_prompt": str(cfg.get("system_prompt") or ""),
@@ -164,5 +179,6 @@ def load(path: str, overrides: dict | None = None) -> dict:
         "questions_path": qpath,
         "questions": questions,
         "golden": golden,
+        "approvals": approvals, "approvals_path": apath,
         "options": opts,
     }

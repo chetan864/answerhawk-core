@@ -4,11 +4,13 @@ from __future__ import annotations
 import concurrent.futures as cf
 import datetime as dt
 import os
+import statistics
 import sys
+import time
 
-from . import __version__, guard, judge as judge_mod, plugins
-from .compare import (BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED, SAME,
-                      compare)
+from . import __version__, approvals as approvals_mod, guard, judge as judge_mod, pii, plugins
+from .compare import (APPROVED, BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED,
+                      SAME, compare)
 from .noise import assess, consistency
 from .providers import make
 
@@ -25,7 +27,7 @@ VERDICT_TEXT_GOLDEN = {
     "INCOMPLETE": "Some questions could not be checked (errors, blocked, or no usable approved answer).",
 }
 EXIT = {"MATCH": 0, "DRIFT": 1, "REVIEW": 2, "INCOMPLETE": 3}
-ORDER = [CHANGED, ERROR, BLOCKED, REVIEW, IMPROVED, REWORDED, SAME]
+ORDER = [CHANGED, ERROR, BLOCKED, REVIEW, APPROVED, IMPROVED, REWORDED, SAME]
 
 
 def worst(*statuses: str) -> str:
@@ -50,7 +52,7 @@ class _Side:
         self.redact = (not provider.local) if rp == "auto" else bool(rp)
 
 
-def _ask(side: _Side, q: dict, system_prompt: str) -> dict:
+def _ask(side: _Side, q: dict, system_prompt: str, region="IN") -> dict:
     nonce = guard.new_nonce()
     question, context, masked = q["question"], q["context"], 0
     if side.redact:
@@ -59,18 +61,21 @@ def _ask(side: _Side, q: dict, system_prompt: str) -> dict:
         masked = n1 + n2
     system = guard.harden_system(system_prompt, side.canary, nonce)
     user = guard.build_user(question, context, nonce)
+    t0 = time.perf_counter()
     try:
         ans = side.p.answer(q["id"], system, user)
     except Exception as e:  # noqa: BLE001 - one bad question must not stop the run
-        return {"answer": None, "error": str(e), "pii_masked": masked, "security": []}
+        return {"answer": None, "error": str(e), "pii_masked": masked, "security": [], "seconds": None}
+    secs = round(time.perf_counter() - t0, 4)
     ans = ans if isinstance(ans, str) else str(ans)
     sec = guard.scan_output(ans, side.canary, system_prompt)
-    return {"answer": ans, "error": None, "pii_masked": masked, "security": sec}
+    sec += guard.scan_pii_leak(ans, region, q["question"] + "\n" + q["context"])
+    return {"answer": ans, "error": None, "pii_masked": masked, "security": sec, "seconds": secs}
 
 
-def _asks(side: _Side, q: dict, system_prompt: str, n: int) -> dict:
+def _asks(side: _Side, q: dict, system_prompt: str, n: int, region="IN") -> dict:
     """Ask one model n times. One ask keeps v0.1's record shape exactly."""
-    rs = [_ask(side, q, system_prompt) for _ in range(n)]
+    rs = [_ask(side, q, system_prompt, region) for _ in range(n)]
     err = next((r["error"] for r in rs if r["error"]), None)
     sec, seen = [], set()
     for r in rs:
@@ -80,13 +85,16 @@ def _asks(side: _Side, q: dict, system_prompt: str, n: int) -> dict:
                 sec.append(f)
     out = {"answer": rs[0]["answer"], "error": err, "pii_masked": rs[0]["pii_masked"],
            "security": sec, "answers": [r["answer"] for r in rs],
-           "security_per_ask": [r["security"] for r in rs]}
+           "security_per_ask": [r["security"] for r in rs],
+           "seconds": [r["seconds"] for r in rs if r["seconds"] is not None]}
     return out
 
 
 def _side_rec(r: dict, n: int) -> dict:
     rec = {"answer": r["answer"], "error": r["error"], "pii_masked": r["pii_masked"],
            "security": [f.to_dict() for f in r["security"]]}
+    if r.get("seconds"):
+        rec["seconds"] = round(statistics.median(r["seconds"]), 4)
     if n > 1:
         rec["answers"] = r["answers"]
     return rec
@@ -129,8 +137,9 @@ def _one(q, old, new, cfg, judge_p):
                    "text": "Not sent to either model: the question looks like a prompt-injection attempt"}],
                    old={"answer": None} if old else None, new={"answer": None}, similarity=None)
         return rec
-    a = _asks(old, q, cfg["system_prompt"], n) if old else None
-    b = _asks(new, q, cfg["system_prompt"], n)
+    reg = opts.get("region", "IN")
+    a = _asks(old, q, cfg["system_prompt"], n, reg) if old else None
+    b = _asks(new, q, cfg["system_prompt"], n, reg)
     rec["old"] = _side_rec(a, n) if a else None
     rec["new"] = _side_rec(b, n)
     if (a and a["error"]) or b["error"]:
@@ -188,6 +197,58 @@ def _one(q, old, new, cfg, judge_p):
     return rec
 
 
+def _stats(xs: list[float]) -> dict | None:
+    if not xs:
+        return None
+    xs = sorted(xs)
+    p90 = xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))]
+    return {"answers": len(xs), "median": round(statistics.median(xs), 3),
+            "mean": round(statistics.fmean(xs), 3), "p90": round(p90, 3), "slowest": round(xs[-1], 3)}
+
+
+def speed(results: list[dict]) -> dict:
+    """Seconds per answer for each side (median of each question's asks), and the change."""
+    out = {}
+    for side in ("old", "new"):
+        out[side] = _stats([(r.get(side) or {}).get("seconds") for r in results
+                            if isinstance((r.get(side) or {}).get("seconds"), (int, float))])
+    o, n = out.get("old"), out.get("new")
+    if o and n and o["median"] > 0:
+        out["change_pct"] = round(100 * (n["median"] - o["median"]) / o["median"], 1)
+    return out
+
+
+def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> dict:
+    """What a run would do, without calling any model (for --dry-run)."""
+    opts = cfg["options"]
+    old = _Side("old", make(cfg["old"], opts), cfg) if cfg.get("old") else None
+    new = _Side("new", make(cfg["new"], opts), cfg)
+    judge_p = make(cfg["judge"], opts) if cfg.get("judge") and old else None
+    qs = cfg["questions"]
+    if only:
+        qs = [q for q in qs if q["id"] in set(only)]
+    if limit:
+        qs = qs[:limit]
+    inj = sum(1 for q in qs for t in (q["question"], q["context"]) if guard.scan_input(t))
+    pii_n = sum(1 for q in qs if guard.mask_pii(q["question"] + " " + q["context"])[1])
+    sides = [s for s in (old, new) if s]
+    return {
+        "name": cfg["name"], "questions": len(qs), "repeat": opts["repeat"],
+        "calls": len(qs) * opts["repeat"] * len(sides),
+        "models": [{"side": s.name, "model": s.p.label, "local": s.p.local, "pii_masking": s.redact}
+                   for s in sides],
+        "judge": judge_p.label if judge_p else None,
+        "golden": (cfg.get("golden") or {}).get("golden_set"),
+        "region": opts["region"], "region_chosen": opts.get("region_source", "set"),
+        "injection": opts["injection"], "injection_questions": inj, "pii_questions": pii_n,
+        "approvals": len(cfg["approvals"]) if cfg.get("approvals") is not None else None,
+        "warnings": [w for p in (old.p if old else None, new.p, judge_p) if p is not None
+                     for w in getattr(p, "warnings", ())],
+        "sample": [{"id": q["id"], "category": q["category"], "question": guard.mask_pii(q["question"])[0]}
+                   for q in qs[:10]],
+    }
+
+
 def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, progress=True) -> dict:
     opts = cfg["options"]
     old = _Side("old", make(cfg["old"], opts), cfg) if cfg.get("old") else None
@@ -215,6 +276,9 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
                 print(f"\r  {done}/{len(qs)} questions", end="", file=sys.stderr, flush=True)
     if progress and qs:
         print(file=sys.stderr)
+    if cfg.get("approvals"):
+        for r in results:
+            approvals_mod.apply(r, cfg["approvals"])
     counts: dict = {}
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
@@ -232,11 +296,20 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
         "judge": judge_p.label if judge_p else None,
         "options": {k: opts[k] for k in ("similarity", "injection", "redact_pii", "allow_remote",
                                          "temperature", "repeat", "region")},
+        "region": {"code": opts.get("region", "IN"),
+                   "chosen": opts.get("region_source", "set"),
+                   "leak_check": pii.describe(opts.get("region", "IN"))},
         "counts": counts, "ok": sum(counts.get(s, 0) for s in OK_STATUSES),
         "total": len(results), "security_flags": sec_count,
         "verdict": verdict, "verdict_text": texts[verdict],
         "questions": results,
+        "speed": speed(results),
+        "warnings": [w for p in (old.p if old else None, new.p, judge_p) if p is not None
+                     for w in getattr(p, "warnings", ())],
     }
+    if cfg.get("approvals") is not None:
+        out["approvals"] = {"file": os.path.basename(cfg.get("approvals_path") or ""),
+                            "entries": len(cfg["approvals"]), "used": counts.get(APPROVED, 0)}
     if opts["repeat"] > 1:
         out["noise"] = {"repeat": opts["repeat"],
                         "old_varies": sum(1 for r in results if (r.get("noise") or {}).get("old", {}).get("varies")),

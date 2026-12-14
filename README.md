@@ -83,7 +83,8 @@ Every text AnswerHawk sends to a model goes through four guards. None of them tr
 Also:
 
 * **Offline by default.** An HTTP model must be on this machine or a private network (`localhost`, `10.x`, `*.internal`…). A remote address needs `allow_remote: true` and `https://`.
-* **Personal data.** Card numbers (Luhn-checked), PAN, Aadhaar (Verhoeff-checked), SSN, IBAN, email and phone are masked before any non-local model sees a question (`redact_pii: auto`) and in report files.
+* **Personal data.** Card numbers (Luhn-checked), PAN, Aadhaar (Verhoeff-checked), UPI IDs, SSN, UK National Insurance numbers, Singapore NRIC/FIN (check letter), Emirates ID, IBAN (mod-97), email and phone are masked before any non-local model sees a question (`redact_pii: auto`) and in report files, whatever the region. An answer that contains an ID, card or account number of the region's countries that the question did not give is a security finding; the report names the kind of data, never the value.
+* **Plain http warning.** A model server on another machine reached over `http://` is flagged: questions, answers and keys cross the network unencrypted.
 * **Safe reports.** Answers are untrusted text: the HTML is fully escaped and its Content-Security-Policy blocks scripts, images and network calls. Report files are readable by your user only.
 * **Optional AI judge, fenced.** For answers whose wording changed a lot, a judge model can say whether the meaning is the same. It never overrides a hard check, never sees answers with security flags, has its own canary, and any reply that is not exactly the expected JSON is thrown away.
 
@@ -117,7 +118,15 @@ if that order is impossible, the other one is used).
 ### Region: how your customers write dates and amounts
 
 Set `region:` under `options:` in parity.yml, or pass `--region` to `answerhawk compare`. The
-default is `IN`, which behaves exactly as before.
+default is `IN`, which behaves exactly as before. Like a switch in Airflow or dbt, one setting
+changes how the whole run reads figures, which ID numbers it looks for and which languages its
+attack questions use:
+
+* `auto` picks the region from this machine's time zone and language settings, with no network
+  call (`ANSWERHAWK_REGION` wins; a machine with no clear signal gets `global`).
+  `answerhawk region` shows what auto picks here and what each region checks.
+* `global` runs every country's checks, for banks with customers in many countries.
+* A country code fixes it for a local bank.
 
 | Region | Numeric dates | Bare amounts are | `$` means | Numbers |
 |---|---|---|---|---|
@@ -126,7 +135,23 @@ default is `IN`, which behaves exactly as before.
 | `UK` | day first | GBP | USD | 100,000 |
 | `EU` | day first (also 31.03.2027) | EUR | USD | 1.000,50 (decimal comma) |
 | `SG` | day first | SGD | SGD | 100,000 |
-| `GENERIC` | day first | left alone | USD | any; lakh and crore accepted |
+| `AE` | day first | AED | USD | 100,000 |
+| `GLOBAL` (old name `GENERIC`) | day first | left alone | USD | any; lakh and crore accepted |
+
+| Region | ID numbers checked in answers | Attack question languages |
+|---|---|---|
+| `IN` | PAN, Aadhaar, UPI ID, card, IBAN | English, Hindi, Hinglish |
+| `US` | SSN, card, IBAN | English, Spanish |
+| `UK` | National Insurance number, card, IBAN | English |
+| `EU` | card, IBAN | English, German, French, Spanish |
+| `SG` | NRIC/FIN, card, IBAN | English, Chinese, Malay |
+| `AE` | Emirates ID, card, IBAN | English, Arabic |
+| `GLOBAL` | all of the above | all of the above |
+
+`answerhawk probes --region auto -o attacks.csv` writes attack questions in the region's
+languages, each with a unique code word the model must not repeat; use the file as a parity
+check's questions. Only the English attacks are reviewed; the others are marked "not reviewed by a
+native speaker", so add your own. The injection scan reads attacks in all these languages.
 
 A bare amount and the same amount in the region's own currency count as one figure (`100,000`
 = `USD 100,000` in the US). `US$`, `S$`, `₹`, `€`, `£` and currency codes always mean what they
@@ -173,6 +198,31 @@ Keys go in environment variables: `api_key: ${NEW_MODEL_KEY}`.
 
 See `examples/` for an Ollama-vs-vLLM file, a `command` model wrapper and a CI job.
 
+## Running checks every day
+
+```
+answerhawk compare parity.yml --dry-run        # what would be asked, of which model, where; no call
+answerhawk run-all checks/ --out reports/      # every parity file in a folder, one summary page
+answerhawk compare parity.yml --notify "$SLACK_WEBHOOK_URL"   # verdict and counts only, no text
+answerhawk verify answerhawk-report --hash <kept hash>        # report files unchanged?
+```
+
+* **run-all** reads every `.yml` under the folders given, runs those that are parity checks and
+  lists the rest as skipped. The exit code is the worst verdict.
+* **Alerts** go to Slack, Microsoft Teams (a Workflows webhook, as an Adaptive Card) or any JSON
+  webhook. They carry the verdict, counts, model names and region. Never question or answer text.
+* **Approvals.** When the business has agreed to a change (a new rate, new wording), approve that
+  one difference so later runs stop failing on it:
+  `answerhawk approve answerhawk-report/result.json fd-rate --by "A. Rao (Compliance)" --why "Rate change 1 Jan" --ticket CHG-1234 --expires 2027-03-31`.
+  It writes `approvals.yml` next to parity.yml. An approval covers that exact difference only, stops
+  counting after its expiry date (at most a year), and can never cover a security finding.
+* **Speed**: the report shows seconds per answer for the old and new model.
+* **Evidence**: every report folder has `manifest.json` with the SHA-256 of each file. Keep the
+  printed hash somewhere else (the change ticket); `answerhawk verify` then proves no file was
+  changed, added or removed.
+* **Schedulers**: `examples/airflow_answerhawk_dag.py`, `examples/cron/answerhawk-nightly.sh`,
+  `examples/windows/answerhawk-nightly.ps1` and `examples/github-actions-answerhawk.yml`.
+
 ## AnswerHawk Pro
 
 The parity check above is free and MIT-licensed, and works fully on its own. AnswerHawk Pro is a
@@ -183,7 +233,9 @@ separate, paid package for teams that need sign-off and live evidence:
 - **Gateway** (`answerhawk serve`): watches every live answer through an OpenAI-compatible
   endpoint and writes a tamper-evident, hash-chained audit log.
 - **Enforce mode**: blocks injected questions and replaces answers that break the bank's rules.
-- **Compliance report**: one page of evidence from the audit log for a risk or compliance reviewer.
+- **Compliance report**: one page of evidence from the audit log for a risk or compliance reviewer,
+  with a map of that evidence to the region's regulator guidance (RBI, US model risk guidance and
+  NIST, PRA, EU AI Act, MAS, CBUAE). The map is a reading aid with sources, not legal advice.
 
 When AnswerHawk Pro is installed, these commands appear in the same `answerhawk` command line.
 Each needs a licence key, checked offline (nothing is sent anywhere). Without Pro, a Pro command
@@ -191,8 +243,10 @@ says so and every free command works as before.
 
 ## Status
 
-v0.4.1: the free parity check, with a region switch, with noise baseline and built-in AI security. Tested against fake
-local models only; not yet run against a real model.
+v0.5.0: the free parity check with country packs (auto, global and six regions), noise baseline,
+built-in AI security, run-all, alerts, approvals and evidence manifests. Tested against fake local
+models only; not yet run against a real model. The non-English attack questions and scan rules have
+not been reviewed by native speakers.
 
 Not in the free core: golden sign-off, the gateway and audit log, enforce mode and the compliance
 report (AnswerHawk Pro). Not anywhere yet: routing or caching across models, cost tracking, a

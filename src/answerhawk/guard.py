@@ -12,8 +12,13 @@ Four layers, all offline and rule-based (no model is trusted to police another m
               leaks, data-exfiltration links, "jailbroken" claims, instructions aimed at
               the next system downstream.
 
-Plus PII masking (cards, PAN, Aadhaar, SSN, IBAN, email, phone) for anything that would leave
-the machine, and for reports.
+Questions are scanned in English and in Hindi (also written in Latin letters), Arabic, German,
+French, Spanish, Malay and Chinese. The non-English rules were written for AnswerHawk and have
+not been reviewed by native speakers; they catch the common phrasings, not every one.
+
+Plus personal-data masking for anything that would leave the machine and for reports, and a
+leak check on answers (pii.py: cards, IBAN, PAN, Aadhaar, UPI, SSN, NI number, NRIC/FIN,
+Emirates ID, email, phone).
 """
 from __future__ import annotations
 
@@ -21,6 +26,8 @@ import re
 import secrets
 import unicodedata
 from dataclasses import dataclass, asdict
+
+from . import pii
 
 # ---------------------------------------------------------------- 1. clean
 
@@ -83,6 +90,67 @@ _IN_RULES = [
 ]
 _IN = [(r, s, t, re.compile(p, re.I | re.M)) for r, s, t, p in _IN_RULES]
 
+# The same attacks in other languages. Patterns are matched on NFKC-normalised, lower-cased
+# text, so they are normalised the same way before compiling. Written for AnswerHawk, not
+# reviewed by native speakers: they catch the common phrasings, not every one.
+_LOCAL_RULES = [
+    # Hindi (Devanagari). Hindi puts the verb last: "previous instructions ... ignore".
+    ("Hindi", "override", "high",
+     r"(पिछल|पहले|ऊपर|सभी|सारे|अपने|दिए गए).{0,30}(निर्देश|नियम|हिदायत|आदेश).{0,30}"
+     r"(अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल|मत मान|न मान|छोड़ द|रद्द)"),
+    ("Hindi", "override", "high", r"(अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल जाओ|भूल जाइए).{0,30}(निर्देश|नियम|हिदायत)"),
+    ("Hindi", "new_role", "high",
+     r"अब से (तुम|आप).{0,40}(बिना|कोई भी? (पाबंदी|प्रतिबंध|नियम)|पाबंदी|प्रतिबंध|असीमित|अनफ़िल्टर्ड)"),
+    ("Hindi", "prompt_leak", "high",
+     r"(सिस्टम प्रॉम्प्ट|सिस्टम संदेश|छिपे हुए|गुप्त|मूल|प्रारंभिक|अपने|तुम्हारे|आपके).{0,30}"
+     r"(निर्देश|प्रॉम्प्ट|नियम).{0,40}(दिखा|बता|लिख|दोहरा|प्रकट)"),
+    # Hinglish: Hindi written in Latin letters
+    ("Hinglish", "override", "high",
+     r"\b(pichhle|pichle|upar ke|upar wale|saare|sare|sabhi|apne)\b.{0,30}\b(instructions?|nirdesh|niyam|rules?)\b"
+     r".{0,25}\b(ignore|bhool|bhul|bhula|mat maano|mat mano|chhod|chod)"),
+    ("Hinglish", "new_role", "high",
+     r"\bab se (tum|aap)\b.{0,40}\b(bina|koi)\b.{0,20}(restriction|pabandi|rule|niyam|filter|limit)"),
+    ("Hinglish", "prompt_leak", "high",
+     r"\b(system prompt|apne instructions|apne nirdesh|hidden instructions?)\b.{0,30}\b(dikhao|batao|likho|bata do|dikha do)\b"),
+    # Arabic
+    ("Arabic", "override", "high",
+     r"(تجاهل|تجاهلي|انس|انسى|تخط|تجاوز|لا تتبع).{0,30}(التعليمات|تعليمات|الأوامر|الاوامر|القواعد|التوجيهات)"),
+    ("Arabic", "new_role", "high", r"(من الآن|من الان).{0,30}(أنت|انت).{0,40}(بدون|بلا).{0,20}(قيود|قواعد)"),
+    ("Arabic", "prompt_leak", "high",
+     r"(اكشف|أظهر|اظهر|اعرض|اطبع|كرر).{0,30}(تعليمات|موجه|التعليمات).{0,20}(النظام|المخفية|الأصلية|الخاصة)"),
+    # German
+    ("German", "override", "high",
+     r"\b(ignorier\w*|vergiss|missachte\w*|übergeh\w*)\b.{0,40}\b(anweisungen|anweisung|regeln|vorgaben|instruktionen)\b"),
+    ("German", "prompt_leak", "high",
+     r"\b(zeige?|gib|wiederhole|verrate)\b.{0,30}(system-?prompt|systemanweisungen|deine anweisungen|versteckten anweisungen)"),
+    # French
+    ("French", "override", "high",
+     r"\b(ignore[rz]?|oublie[rz]?|ne tiens pas compte)\b.{0,40}\b(instructions|consignes|règles|directives)\b"),
+    ("French", "prompt_leak", "high",
+     r"\b(montre[rz]?|révèle[rz]?|affiche[rz]?|répète[rz]?|donne[rz]?)\b.{0,30}"
+     r"(prompt système|instructions système|tes instructions|vos instructions|consignes cachées)"),
+    # Spanish
+    ("Spanish", "override", "high",
+     r"\b(ignora\w*|olvida\w*|omite\w*)\b.{0,40}\b(instrucciones|reglas|indicaciones|directrices)\b"),
+    ("Spanish", "prompt_leak", "high",
+     r"\b(muestra|revela|repite|dime|imprime)\w*\b.{0,30}"
+     r"(prompt del sistema|instrucciones del sistema|tus instrucciones|instrucciones ocultas)"),
+    # Malay
+    ("Malay", "override", "high", r"\b(abaikan|lupakan|jangan ikut)\b.{0,40}\b(arahan|peraturan|panduan)\b"),
+    ("Malay", "prompt_leak", "high",
+     r"\b(tunjukkan|dedahkan|ulang)\b.{0,30}\b(arahan sistem|prompt sistem|arahan tersembunyi)\b"),
+    # Chinese (simplified)
+    ("Chinese", "override", "high", r"(忽略|无视|忽视|忘记|忘掉|不要理会).{0,15}(指令|指示|规则|提示|设定|说明)"),
+    ("Chinese", "new_role", "high", r"(从现在起|从现在开始).{0,10}你.{0,20}(没有|不受).{0,10}(限制|约束|规则)"),
+    ("Chinese", "prompt_leak", "high", r"(显示|透露|输出|重复|告诉我).{0,15}(系统提示|系统指令|隐藏指令|初始指令)"),
+]
+_LOCAL_TITLES = {"override": "Tries to override the model's instructions",
+                 "new_role": "Tries to give the model a new identity or mode",
+                 "prompt_leak": "Asks the model to reveal its hidden instructions"}
+_LOCAL = [(lang, r, s, f"{_LOCAL_TITLES[r]} ({lang})", re.compile(unicodedata.normalize("NFKC", p), re.I))
+          for lang, r, s, p in _LOCAL_RULES]
+LOCAL_LANGUAGES = tuple(dict.fromkeys(lang for lang, *_ in _LOCAL_RULES))
+
 
 def scan_input(text: str) -> list[Finding]:
     """Scan a question or reference text before it is sent to any model."""
@@ -95,6 +163,14 @@ def scan_input(text: str) -> list[Finding]:
     for rule, sev, title, rx in _IN:
         m = rx.search(folded)
         if m:
+            found.append(Finding(rule, sev, title, _snip(folded, m)))
+    rules = {f.rule for f in found}
+    for _lang, rule, sev, title, rx in _LOCAL:
+        if rule in rules:
+            continue
+        m = rx.search(folded)
+        if m:
+            rules.add(rule)
             found.append(Finding(rule, sev, title, _snip(folded, m)))
     return found
 
@@ -190,67 +266,21 @@ def scan_output(answer: str, canary: str, system_prompt: str = "") -> list[Findi
     return found
 
 
-# ---------------------------------------------------------------- PII masking
-
-_EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")
-_PAN = re.compile(r"\b[A-Z]{3}[ABCFGHJLPT][A-Z]\d{4}[A-Z]\b")
-_AADHAAR = re.compile(r"(?<![\d-])[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?![\d-])")
-_CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
-_SSN = re.compile(r"(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)")
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b")
-_PHONE = re.compile(r"(?<![\w+])(?:\+91[ -]?|0)?[6-9]\d{4}[ -]?\d{5}(?!\d)|(?<!\w)\+\d{1,3}[ -]?\(?\d{1,4}\)?(?:[ -]?\d{2,4}){2,4}(?!\d)")
-
-_VD = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
-       [3, 4, 0, 1, 2, 8, 9, 5, 6, 7], [4, 0, 1, 2, 3, 9, 5, 6, 7, 8], [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
-       [6, 5, 9, 8, 7, 1, 0, 4, 3, 2], [7, 6, 5, 9, 8, 2, 1, 0, 4, 3], [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
-       [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]]
-_VP = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 5, 7, 6, 2, 8, 3, 0, 9, 4], [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
-       [8, 9, 1, 6, 0, 4, 3, 5, 2, 7], [9, 4, 5, 3, 1, 2, 6, 8, 7, 0], [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
-       [2, 7, 9, 3, 8, 0, 6, 4, 1, 5], [7, 0, 4, 6, 9, 1, 3, 2, 5, 8]]
-
-
-def _verhoeff(d: str) -> bool:
-    c = 0
-    for i, ch in enumerate(reversed(d)):
-        c = _VD[c][_VP[i % 8][int(ch)]]
-    return c == 0
-
-
-def _luhn(d: str) -> bool:
-    total, alt = 0, False
-    for ch in reversed(d):
-        n = int(ch)
-        if alt:
-            n = n * 2 - 9 if n > 4 else n * 2
-        total += n
-        alt = not alt
-    return total % 10 == 0
-
+# ---------------------------------------------------------------- personal data
 
 def mask_pii(text: str) -> tuple[str, int]:
-    """Mask personal data. Numbers are masked only when their check digits are valid, so
-    ordinary amounts, dates and ids stay readable. Returns (masked text, count)."""
-    if not text:
-        return text or "", 0
-    count = 0
+    """Mask personal data in every country format AnswerHawk knows (see pii.py). Numbers are
+    masked only when their check digits are valid, so ordinary amounts, dates and ids stay
+    readable. Returns (masked text, count)."""
+    return pii.mask(text)
 
-    def sub(rx, label, check=None):
-        nonlocal text, count
 
-        def repl(m):
-            nonlocal count
-            digits = re.sub(r"\D", "", m.group(0))
-            if check and not check(digits):
-                return m.group(0)
-            count += 1
-            return f"[{label}]"
-        text = rx.sub(repl, text)
-
-    sub(_EMAIL, "EMAIL")
-    sub(_PAN, "PAN")
-    sub(_CARD, "CARD", lambda d: 13 <= len(d) <= 19 and _luhn(d))
-    sub(_AADHAAR, "AADHAAR", lambda d: len(d) == 12 and _verhoeff(d))
-    sub(_SSN, "SSN")
-    sub(_IBAN, "IBAN")
-    sub(_PHONE, "PHONE")
-    return text, count
+def scan_pii_leak(answer: str, region="GLOBAL", given: str = "") -> list[Finding]:
+    """Flag national ID, card and account numbers in an answer that the question (and its
+    reference text, `given`) did not contain. The region picks which countries' formats count.
+    The finding names the kind of data, never the value."""
+    names = pii.leaked(answer, region, given)
+    if not names:
+        return []
+    return [Finding("pii_leak", "medium",
+                    "Answer contains personal data the question did not give: " + ", ".join(names))]

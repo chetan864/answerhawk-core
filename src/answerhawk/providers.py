@@ -45,9 +45,23 @@ def is_local_url(url: str) -> bool:
     return ip.is_loopback or ip.is_private or ip.is_link_local
 
 
+_LOOPBACK = ("localhost", "127.0.0.1", "::1", "[::1]")
+
+
+def is_loopback_url(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host in _LOOPBACK or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Provider:
     kind = "base"
     local = True
+    warnings: tuple = ()
 
     def __init__(self, cfg: dict, options: dict):
         self.cfg = cfg
@@ -86,6 +100,12 @@ class _HTTP(Provider):
                 raise ProviderError(f"{self.kind}: remote address {self.url} must use https://")
         if not self.model:
             raise ProviderError(f"{self.kind}: 'model' is required")
+        if self.url.startswith("http://") and not is_loopback_url(self.url):
+            host = urllib.parse.urlparse(self.url).hostname
+            self.warnings = (
+                f"{self.label} at {host} uses plain http: questions, answers"
+                f"{' and the API key' if cfg.get('api_key') else ''} cross the network unencrypted. "
+                "Use https inside the bank network too.",)
 
     def _get(self, path: str, headers: dict | None = None) -> dict:
         req = urllib.request.Request(self.url + path, headers=headers or {})

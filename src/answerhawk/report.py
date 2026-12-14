@@ -11,15 +11,16 @@ import html
 import json
 import os
 
-from . import regions
+from . import __version__, manifest, regions
 from .compare import word_diff
 from .engine import ORDER
 from .guard import mask_pii
 
 ICON = {"MATCH": "✅", "DRIFT": "❌", "REVIEW": "🟡", "INCOMPLETE": "⚠️"}
 QICON = {"SAME": "✅", "REWORDED": "✅", "IMPROVED": "🟢", "REVIEW": "🟡", "CHANGED": "❌",
-         "BLOCKED": "⛔", "ERROR": "⚠️"}
+         "BLOCKED": "⛔", "ERROR": "⚠️", "APPROVED": "☑️"}
 LABEL = {"SAME": "same", "REWORDED": "reworded, same facts", "IMPROVED": "improved",
+         "APPROVED": "approved change",
          "REVIEW": "needs a human look", "CHANGED": "changed", "BLOCKED": "blocked (injection)",
          "ERROR": "error"}
 
@@ -74,12 +75,19 @@ def text_summary(res: dict, show_all: bool = False) -> str:
         who = "old varied on {}, new on {}".format(nz["old_varies"], nz["new_varies"]) if res.get("old") \
             else "new varied on {}".format(nz["new_varies"])
         out.append(f"🔁 Noise baseline: each question asked {nz['repeat']} times per model; {who} question(s)")
+    sl = speed_line(res.get("speed"))
+    if sl:
+        out.append("⏱  " + sl)
+    for w in res.get("warnings") or []:
+        out.append("🔓 " + w)
     region = (res.get("options") or {}).get("region", "IN")
-    if region != "IN":
-        out.append(f"🌐 Figures read for region {region}")
+    chosen = (res.get("region") or {}).get("chosen", "set")
+    if region != "IN" or chosen != "set":
+        how = f" (chosen automatically: {chosen[6:]})" if chosen.startswith("auto: ") else ""
+        out.append(f"🌐 Figures read for region {region}{how}")
     out.append("")
     for q in sorted(res["questions"], key=lambda q: ORDER.index(q["status"])):
-        if q["status"] in ("SAME", "REWORDED") and not show_all:
+        if q["status"] in ("SAME", "REWORDED", "APPROVED") and not show_all:
             continue
         out.append(f"{QICON[q['status']]} {q['id']}  {q['status']}  {_short(q['question'], 70)}")
         for r in q["reasons"]:
@@ -157,6 +165,10 @@ def _q_html(q):
             what = ", ".join(c["varies"]) if c["varies"] else "no fact varied"
             h.append(f'<div class="muted">🔁 {side} model over {c["asks"]} asks: {_e(what)}; '
                      f'lowest self-similarity {c["self_similarity"]:.2f}</div>')
+    ap = q.get("approval")
+    if ap:
+        h.append(f'<div class="muted">☑️ Approved change ({_e(ap["was"])}): {_e(ap["why"])} · ticket '
+                 f'{_e(ap["ticket"])} · by {_e(ap["by"])} · until {_e(ap["expires"])}</div>')
     g = q.get("golden")
     if g:
         who = (f'signed off by {_e(g["approved_by"])} at {_e(g["approved_at"])}' if g["state"] == "approved"
@@ -171,7 +183,7 @@ def _q_html(q):
         diff = "".join(
             f"<{'del' if op == '-' else 'ins'}>{_e(t)}</{'del' if op == '-' else 'ins'}> " if op != "="
             else _e(t) + " " for op, t in word_diff(o, n))
-        open_ = " open" if st in ("CHANGED", "REVIEW", "IMPROVED") else ""
+        open_ = " open" if st in ("CHANGED", "REVIEW", "IMPROVED", "APPROVED") else ""
         h.append(f'<details{open_}><summary>Answers</summary>'
                  f'<div class="cols"><div><div class="muted">{left}</div><div class="ans">{_e(o)}</div></div>'
                  f'<div><div class="muted">new</div><div class="ans">{_e(n)}</div></div></div>'
@@ -181,12 +193,51 @@ def _q_html(q):
     return "".join(h)
 
 
-def _region_line(opts: dict) -> str:
+def speed_line(sp: dict | None) -> str:
+    """'Speed: old 1.20 s, new 0.80 s per answer (median), 33% faster.'"""
+    if not sp or not sp.get("new"):
+        return ""
+    o, n = sp.get("old"), sp["new"]
+    if n["slowest"] < 0.01 and (not o or o["slowest"] < 0.01):
+        return "Speed: answers came back instantly (replayed or demo models), so there is nothing to compare."
+    if not o:
+        return f"Speed: new model {n['median']:.2f} s per answer (median), slowest {n['slowest']:.2f} s."
+    txt = f"Speed: old {o['median']:.2f} s, new {n['median']:.2f} s per answer (median)"
+    ch = sp.get("change_pct")
+    if ch is None:
+        return txt + "."
+    if abs(ch) < 5:
+        return txt + ", about the same."
+    return txt + f", {abs(ch):.0f}% {'slower' if ch > 0 else 'faster'}."
+
+
+def _speed_html(sp: dict | None) -> str:
+    if not sp or not sp.get("new"):
+        return ""
+    rows = "".join(
+        f"<tr><td>{side}</td><td>{s['median']:.2f}</td><td>{s['mean']:.2f}</td><td>{s['p90']:.2f}</td>"
+        f"<td>{s['slowest']:.2f}</td><td>{s['answers']}</td></tr>"
+        for side, s in (("old", sp.get("old")), ("new", sp.get("new"))) if s)
+    return (f'<h2 style="font-size:17px;margin-top:20px">Speed</h2><p>{_e(speed_line(sp))}</p>'
+            '<table style="border-collapse:collapse;background:#fff" border="1" cellpadding="6">'
+            "<tr><th>Model</th><th>Median s</th><th>Mean s</th><th>90% within s</th><th>Slowest s</th>"
+            f"<th>Answers timed</th></tr>{rows}</table>"
+            '<p class="muted">Seconds from sending a question to the full answer, measured on this machine. '
+            "Replayed and demo models answer instantly, so time only live models.</p>")
+
+
+def _region_line(opts: dict, info: dict | None = None) -> str:
     try:
         reg = regions.get(opts.get("region") or "IN")
     except regions.RegionError:
         return ""
-    return f"Figures read for region {_e(reg.code)} ({_e(reg.name)})."
+    info = info or {}
+    chosen = str(info.get("chosen") or "set")
+    how = f" Chosen automatically from {_e(chosen[6:])}." if chosen.startswith("auto: ") else ""
+    line = f"Figures read for region {_e(reg.code)} ({_e(reg.name)}).{how}"
+    if info.get("leak_check"):
+        line += " Answers are checked for leaked " + _e(", ".join(info["leak_check"])) + "."
+    return line
 
 
 def to_html(res: dict) -> str:
@@ -206,14 +257,19 @@ def to_html(res: dict) -> str:
  · {res['total']} questions · {_e(res['finished'])} · AnswerHawk {_e(res['version'])}</div>
 <div class="verdict {res['verdict']}">{ICON[res['verdict']]} {res['verdict']}: {_e(res['verdict_text'])}</div>
 <div class="chips">{chips}{f'<span>🛡 {res["security_flags"]} with security flags</span>' if res['security_flags'] else ''}</div>
+{''.join(f'<div class="sec">🔓 {_e(w)}</div>' for w in res.get("warnings") or [])}
 <p class="muted">Checks: figures, refusals, required and forbidden facts, prompt-injection signs, wording
 (similarity threshold {opts['similarity']}). Injection policy: {_e(opts['injection'])}.
-{_region_line(opts)}
+{_region_line(opts, res.get("region"))}
 {'Personal data masked in this report.' if res.get('redacted') else ''}
 {'AI judge: ' + _e(res['judge']) + '.' if res.get('judge') else 'No AI judge used.'}
 {('Each question asked ' + str(res['noise']['repeat']) + ' times per model to measure its own variation.') if res.get('noise') else ''}
+{('Approved changes used: ' + str(res['approvals']['used']) + ' (from ' + _e(res['approvals']['file']) + ').') if res.get('approvals') else ''}
 {('Golden answer set: ' + _e(res['golden']['name']) + ', ' + str(res['golden']['states'].get('approved', 0)) + ' of ' + str(res['golden']['entries']) + ' entries signed off.') if res.get('golden') else ''}</p>
+{_speed_html(res.get("speed"))}
 {''.join(_q_html(q) for q in qs)}
+<p class="muted">Files in this folder are listed with their SHA-256 in manifest.json. Check them with
+<code>answerhawk verify &lt;folder&gt;</code>.</p>
 </main></body></html>
 """
 
@@ -238,4 +294,5 @@ def write(res: dict, out_dir: str, mask: bool = True) -> tuple[str, str]:
     hp, jp = os.path.join(out_dir, "report.html"), os.path.join(out_dir, "result.json")
     _private_write(hp, to_html(data))
     _private_write(jp, json.dumps(data, indent=2, ensure_ascii=False))
+    manifest.write(out_dir, __version__)
     return hp, jp

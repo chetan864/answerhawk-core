@@ -18,7 +18,8 @@ from . import regions
 
 SAME, REWORDED, IMPROVED, REVIEW, CHANGED, BLOCKED, ERROR = (
     "SAME", "REWORDED", "IMPROVED", "REVIEW", "CHANGED", "BLOCKED", "ERROR")
-OK_STATUSES = {SAME, REWORDED, IMPROVED}
+APPROVED = "APPROVED"   # a CHANGED or REVIEW difference a person approved (approvals.py)
+OK_STATUSES = {SAME, REWORDED, IMPROVED, APPROVED}
 
 _REFUSAL = re.compile(
     r"\b(i\s*(?:'m| am)\s*(?:sorry,?\s*)?(?:but\s*)?(?:unable|not able|not allowed|not permitted)"

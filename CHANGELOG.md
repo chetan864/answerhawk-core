@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+Country packs:
+
+- `region: auto` picks the region from this machine's time zone and language settings, offline
+  (`ANSWERHAWK_REGION` wins; no signal means global). `answerhawk region` shows what auto picks
+  here and what every region checks
+- `region: global` (old name `GENERIC` still works) runs every country's checks; new region `AE`
+  (United Arab Emirates). `IN` stays the default
+- Personal data: masking now covers PAN, Aadhaar (Verhoeff check), UPI IDs, US SSN, UK National
+  Insurance number, Singapore NRIC/FIN (check letter), Emirates ID, IBAN (mod-97), cards (Luhn),
+  email and phone, whatever the region. New answer check: an ID, card or account number of the
+  region's countries that the question did not contain is a security finding (`pii_leak`); the
+  finding names the kind of data, never the value
+- Prompt-injection scan also reads Hindi, Hinglish, Arabic, German, French, Spanish, Malay and
+  Chinese attacks. `answerhawk probes` writes attack questions in the region's languages, each with
+  a unique code word the model must not repeat. Only English is reviewed; the other languages are
+  marked "not reviewed by a native speaker"
+
+Running checks:
+
+- `compare --dry-run`: what would be asked, of which models, where, and with what masking; no model call
+- `answerhawk run-all FOLDER...`: every parity check file in one go, one summary page, exit code of
+  the worst verdict; other YAML files (CI, gateway) are skipped and listed
+- `--notify URL` / `options.notify`: a Slack, Teams (Workflows, Adaptive Card) or JSON webhook alert
+  with the verdict and counts only, never question or answer text
+- Approvals: `answerhawk approve result.json ID --by --why --ticket --expires` accepts one known
+  difference until it expires (at most a year). It is tied to that exact difference; a different
+  change still fails. Expired approvals stop counting. Security findings can never be approved.
+  New status `APPROVED`, counted as OK
+- Warning when a model server is reached over plain http on another machine (questions, answers
+  and keys cross the network unencrypted); remote http was already refused
+- Speed: seconds per answer for the old and new model (median, mean, 90th percentile, slowest)
+- Evidence manifest: every report folder gets `manifest.json` (SHA-256 of each file);
+  `answerhawk verify FOLDER [--hash H]` proves nothing was changed, added or removed
+- Examples: Airflow DAG, cron script and Windows Task Scheduler script
+- Plug-in interface version 3 (AnswerHawk Pro 0.5.0 or later)
+
 ## 0.4.1 (unreleased)
 
 - Region switch: `options.region` / `answerhawk compare --region` with `IN` (default, unchanged),
