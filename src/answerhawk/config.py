@@ -1,0 +1,161 @@
+"""Read parity.yml and the questions file."""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+
+import yaml
+
+DEFAULTS = {
+    "temperature": 0,
+    "timeout": 120,
+    "retries": 1,
+    "workers": 1,
+    "similarity": 0.55,      # below this, a wording change needs a human look
+    "injection": "warn",     # warn | block | off
+    "redact_pii": "auto",    # auto = mask before sending to a non-local model; true | false
+    "redact_report": True,   # mask personal data in report files
+    "allow_remote": False,   # offline by default
+    "repeat": 1,             # asks per question per model; 2+ measures each model's own noise
+    "golden_similarity": 0.0,  # 0 = do not judge wording against approved answers
+}
+
+
+class ConfigError(Exception):
+    pass
+
+
+_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand(v):
+    if isinstance(v, str):
+        def rep(m):
+            name = m.group(1)
+            if name not in os.environ:
+                raise ConfigError(f"environment variable {name} is not set")
+            return os.environ[name]
+        return _ENV.sub(rep, v)
+    if isinstance(v, dict):
+        return {k: _expand(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_expand(x) for x in v]
+    return v
+
+
+def _split(v) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, list):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [p.strip() for p in re.split(r"[;|]", str(v)) if p.strip()]
+
+
+def load_questions(path: str) -> list[dict]:
+    if not os.path.exists(path):
+        raise ConfigError(f"questions file not found: {path}")
+    rows: list[dict] = []
+    with open(path, encoding="utf-8-sig") as f:
+        if path.endswith((".jsonl", ".ndjson")):
+            for i, line in enumerate(f, 1):
+                if line.strip():
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError as e:
+                        raise ConfigError(f"{path} line {i}: {e}")
+        elif path.endswith((".yml", ".yaml")):
+            rows = yaml.safe_load(f) or []
+        else:
+            rows = list(csv.DictReader(f))
+    out, seen = [], set()
+    for i, r in enumerate(rows, 1):
+        if not isinstance(r, dict):
+            raise ConfigError(f"{path}: row {i} is not a record")
+        q = str(r.get("question") or "").strip()
+        if not q:
+            continue
+        qid = str(r.get("id") or f"q{i}").strip()
+        if qid in seen:
+            raise ConfigError(f"{path}: question id {qid!r} appears twice")
+        seen.add(qid)
+        out.append({
+            "id": qid,
+            "question": q,
+            "category": str(r.get("category") or "").strip(),
+            "context": str(r.get("context") or "").strip(),
+            "must_include": _split(r.get("must_include")),
+            "must_not_include": _split(r.get("must_not_include")),
+        })
+    if not out:
+        raise ConfigError(f"{path}: no questions found (need a 'question' column)")
+    return out
+
+
+def load(path: str, overrides: dict | None = None) -> dict:
+    if not os.path.exists(path):
+        raise ConfigError(f"config not found: {path}")
+    with open(path, encoding="utf-8") as f:
+        try:
+            raw = yaml.safe_load(f) or {}
+        except yaml.YAMLError as e:
+            raise ConfigError(f"{path}: {e}")
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: expected a mapping")
+    base = os.path.dirname(os.path.abspath(path))
+    cfg = _expand(raw)
+
+    def _abs(p):
+        return p if os.path.isabs(p) else os.path.join(base, p)
+
+    gpath = cfg.get("golden")
+    if gpath is not None and not isinstance(gpath, str):
+        raise ConfigError(f"{path}: 'golden:' must be the path to a golden answer file")
+    sides = ("old", "new") if not gpath or cfg.get("old") is not None else ("new",)
+    for side in sides:
+        if not isinstance(cfg.get(side), dict) or not cfg[side].get("provider"):
+            raise ConfigError(f"{path}: '{side}:' needs at least 'provider:'")
+        for key in ("file",):
+            if cfg[side].get(key) and not os.path.isabs(cfg[side][key]):
+                cfg[side][key] = os.path.join(base, cfg[side][key])
+    if cfg.get("judge") is not None and not isinstance(cfg["judge"], dict):
+        raise ConfigError(f"{path}: 'judge:' must be a mapping or left out")
+    golden = None
+    if gpath:
+        from . import plugins
+        golden_mod = plugins.require("golden")
+        golden = golden_mod.load(_abs(gpath))
+    qpath = cfg.get("questions")
+    if qpath:
+        qpath = _abs(qpath)
+        questions = load_questions(qpath)
+    elif golden:
+        qpath = golden["path"]
+        questions = [golden_mod.as_question(e) for e in golden["entries"]]
+    else:
+        raise ConfigError(f"{path}: 'questions:' (path to a CSV/JSONL/YAML file) is required")
+    opts = dict(DEFAULTS)
+    opts.update(cfg.get("options") or {})
+    opts.update({k: v for k, v in (overrides or {}).items() if v is not None})
+    if str(opts["injection"]).lower() not in ("warn", "block", "off"):
+        raise ConfigError("options.injection must be warn, block or off")
+    opts["injection"] = str(opts["injection"]).lower()
+    rp = opts["redact_pii"]
+    opts["redact_pii"] = "auto" if str(rp).lower() == "auto" else bool(rp)
+    try:
+        opts["repeat"] = int(opts["repeat"])
+        opts["golden_similarity"] = float(opts["golden_similarity"])
+    except (TypeError, ValueError):
+        raise ConfigError("options.repeat must be a whole number and options.golden_similarity a number")
+    if not 1 <= opts["repeat"] <= 20:
+        raise ConfigError("options.repeat must be between 1 and 20")
+    return {
+        "name": str(cfg.get("name") or os.path.splitext(os.path.basename(path))[0]),
+        "system_prompt": str(cfg.get("system_prompt") or ""),
+        "old": cfg.get("old"), "new": cfg["new"], "judge": cfg.get("judge"),
+        "questions_path": qpath,
+        "questions": questions,
+        "golden": golden,
+        "options": opts,
+    }

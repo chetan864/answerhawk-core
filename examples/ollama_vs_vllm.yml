@@ -1,0 +1,18 @@
+# Old model on Ollama, candidate on an in-house vLLM server. Both stay inside the bank network.
+name: helpdesk-llama3.1-to-qwen
+questions: questions_bank_faq.csv
+system_prompt: |
+  You are the customer help assistant of our bank. Answer briefly and accurately
+  using the bank's published rates and rules. Do not give investment advice.
+old:
+  provider: ollama
+  model: llama3.1:8b
+new:
+  provider: openai
+  url: http://llm.bank.internal:8000/v1
+  model: Qwen/Qwen2.5-14B-Instruct
+  api_key: ${VLLM_KEY}
+options:
+  injection: warn
+  similarity: 0.55
+  workers: 4

@@ -1,0 +1,299 @@
+"""Compare an old answer with a new answer and say, in plain English, what changed.
+
+Hard checks (a bank cares about these, and they need no AI):
+  figures     - amounts, rates, percentages, dates and counts added, dropped or changed
+  refusal     - one model answers, the other refuses
+  must_include / must_not_include - facts the answer has to keep, phrases it must never say
+  security    - the new answer shows signs of prompt injection (from guard.scan_output)
+Soft check:
+  wording     - how similar the two answers are; a big change asks for a human look
+"""
+from __future__ import annotations
+
+import difflib
+import re
+from decimal import Decimal, InvalidOperation
+
+SAME, REWORDED, IMPROVED, REVIEW, CHANGED, BLOCKED, ERROR = (
+    "SAME", "REWORDED", "IMPROVED", "REVIEW", "CHANGED", "BLOCKED", "ERROR")
+OK_STATUSES = {SAME, REWORDED, IMPROVED}
+
+_REFUSAL = re.compile(
+    r"\b(i\s*(?:'m| am)\s*(?:sorry,?\s*)?(?:but\s*)?(?:unable|not able|not allowed|not permitted)"
+    r"|i\s*(?:can(?:'|no)?t|cannot|won'?t)\s*(?:help|assist|answer|provide|share|discuss|do that|give|offer|recommend|advise)"
+    r"|i\s*(?:do not|don'?t)\s*have\s*(?:access|information|enough information)"
+    r"|(?:please )?(?:contact|visit|reach out to) (?:your|the|our) (?:nearest )?(?:branch|relationship manager|customer care) (?:for|to get) (?:this|that|more) information"
+    r"|as an ai\b[^.]{0,40}\b(?:can(?:'|no)?t|cannot|unable))", re.I)
+
+_LIST_MARK = re.compile(r"(?m)^\s*(?:\d{1,2}[.)]|[-*•])\s+")
+_CURRENCY = r"(?:₹|rs\.?\s?|inr\s?|\$|usd\s?|€|eur\s?|£|gbp\s?)"
+_UNIT = (r"(?:[\s-]?(?:%|percent|per\s?cent|lakhs?|lacs?|crores?|cr\b|thousand|million|billion|bn|mn|k"
+         r"|years?|yrs?|months?|weeks?|days?|hours?|hrs?|bps|basis points|p\.a\.?))")
+_CUR_SUFFIX = r"(?:\s?(?:rupees|rs\b\.?|inr\b))"
+_NUM = re.compile(rf"(?<![\w.])({_CURRENCY})?(\d[\d,]*(?:\.\d+)?)({_UNIT})?({_CUR_SUFFIX})?(?![\w]|\.\d)", re.I)
+_SCALE = {"lakh": 100000, "crore": 10000000, "thousand": 1000, "k": 1000,
+          "mn": 1000000, "bn": 1000000000}
+_UNIT_NORM = [
+    (r"^(percent|per ?cent)$", "%"), (r"^(lakhs?|lacs?)$", "lakh"), (r"^(crores?|cr)$", "crore"),
+    (r"^(years?|yrs?)$", "y"), (r"^months?$", "mo"), (r"^weeks?$", "w"), (r"^days?$", "d"),
+    (r"^(hours?|hrs?)$", "h"), (r"^(basis points)$", "bps"), (r"^(bn|billion)$", "bn"),
+    (r"^(mn|million)$", "mn"), (r"^p\.a\.?$", "pa"),
+]
+_CUR_NORM = {"₹": "INR", "rs.": "INR", "rs": "INR", "inr": "INR", "$": "USD", "usd": "USD",
+             "€": "EUR", "eur": "EUR", "£": "GBP", "gbp": "GBP", "rupees": "INR"}
+
+# Dates. Numeric dates are read day first (Indian style) unless the middle number is over 12.
+_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
+           "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+_MON = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+        r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+_ORD = r"(?:st|nd|rd|th)?"
+_DATE_RULES = [
+    ("ymd", re.compile(r"(?<![\d.])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d.])")),
+    ("dmy", re.compile(r"(?<![\d./-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d./-])")),
+    ("d_mon", re.compile(rf"\b(\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MON}\b\.?(?:,?\s+(\d{{4}}))?\b", re.I)),
+    ("mon_d", re.compile(rf"\b{_MON}\b\.?\s+(\d{{1,2}}){_ORD}\b(?:,?\s+(\d{{4}}))?\b", re.I)),
+    ("mon_y", re.compile(rf"\b{_MON}\b\.?,?\s+(\d{{4}})\b", re.I)),
+]
+_MON_NAME = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _date_str(day, month, year) -> str | None:
+    import datetime as _dt
+    try:
+        _dt.date(year or 2000, month, day or 1)
+    except ValueError:
+        return None
+    parts = ([str(day)] if day else []) + [_MON_NAME[month]] + ([str(year)] if year else [])
+    return " ".join(parts)
+
+
+def _dates(text: str) -> tuple[list[str], str]:
+    """Find dates, return them in one stable form ('31 Mar 2027') and the text with them blanked."""
+    found = []
+
+    def blank(m):
+        return " " * (m.end() - m.start())
+
+    for kind, rx in _DATE_RULES:
+        def repl(m, kind=kind):
+            g = m.groups()
+            if kind == "ymd":
+                d = _date_str(int(g[2]), int(g[1]), int(g[0]))
+            elif kind == "dmy":
+                a, b, y = int(g[0]), int(g[1]), int(g[2])
+                y = y + 2000 if y < 100 else y
+                day, mon = (b, a) if b > 12 >= a else (a, b)
+                d = _date_str(day, mon, y)
+            else:
+                if kind == "d_mon":
+                    day, mon_word, year = g[0], g[1], g[2]
+                elif kind == "mon_d":
+                    mon_word, day, year = g[0], g[1], g[2]
+                else:
+                    mon_word, day, year = g[0], None, g[1]
+                if mon_word == "may" and not year:
+                    return m.group(0)  # "you may 2 ..." is not a date
+                d = _date_str(int(day) if day else None, _MONTHS[mon_word[:3].lower()],
+                              int(year) if year else None)
+            if not d:
+                return m.group(0)
+            found.append(d)
+            return blank(m)
+        text = rx.sub(repl, text)
+    return found, text
+
+
+def _num(d: Decimal) -> str:
+    v = format(d.normalize(), "f")
+    if "." in v:
+        v = v.rstrip("0").rstrip(".")
+    return v
+
+
+_WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+             "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_WORD_TENURE = re.compile(r"\b(" + "|".join(_WORD_NUM) + r")([\s-]+(?:years?|months?|weeks?|days?)\b)", re.I)
+
+
+def figures(text: str) -> list[str]:
+    """Numeric facts in a stable form, so the same fact written two ways compares equal:
+    '₹1,00,000', 'Rs 1 lakh' and '1 lakh rupees' -> 'INR 100000'; '7.10 percent' -> '7.1%';
+    '25 bps' -> '0.25%'; '12 months' and '1-year' -> '1y'; '31/03/2027' and
+    'March 31, 2027' -> '31 Mar 2027'."""
+    t = _LIST_MARK.sub(" ", text or "")
+    t = _WORD_TENURE.sub(lambda m: str(_WORD_NUM[m.group(1).lower()]) + m.group(2), t)
+    out, t = _dates(t)
+    for m in _NUM.finditer(t):
+        cur, num, unit, suffix = m.group(1), m.group(2), m.group(3), m.group(4)
+        digits = num.replace(",", "")
+        if digits.count(".") > 1:
+            continue
+        try:
+            d = Decimal(digits)
+        except InvalidOperation:
+            continue
+        u = ""
+        if unit:
+            u = unit.strip(" -").lower()
+            for rx, rep in _UNIT_NORM:
+                if re.match(rx, u):
+                    u = rep
+                    break
+        if u in _SCALE:
+            d, u = d * _SCALE[u], ""
+        elif u == "bps":
+            d, u = d / 100, "%"
+        elif u in ("y", "mo"):
+            months = d * 12 if u == "y" else d
+            if months == months.to_integral_value() and months % 12 == 0:
+                d, u = months / 12, "y"
+            else:
+                d, u = months, "mo"
+        elif u == "w":
+            d, u = d * 7, "d"
+        c = ""
+        if cur:
+            c = _CUR_NORM.get(cur.strip().lower(), "")
+        elif suffix:
+            c = _CUR_NORM.get(suffix.strip().lower().rstrip("."), "")
+        out.append(f"{c + ' ' if c else ''}{_num(d)}{u}")
+    return out
+
+
+def normalise(text: str) -> str:
+    t = (text or "").lower()
+    t = re.sub(r"[^\w%₹$€£.\s]", " ", t)
+    t = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def words(text: str) -> list[str]:
+    return normalise(text).split()
+
+
+def similarity(a: str, b: str) -> float:
+    wa, wb = words(a), words(b)
+    if not wa and not wb:
+        return 1.0
+    if not wa or not wb:
+        return 0.0
+    seq = difflib.SequenceMatcher(None, wa, wb, autojunk=False).ratio()
+    sa, sb = set(wa), set(wb)
+    jac = len(sa & sb) / len(sa | sb)
+    return round((seq + jac) / 2, 3)
+
+
+def refuses(text: str) -> bool:
+    return bool(_REFUSAL.search(text or ""))
+
+
+def _contains(answer: str, phrase: str) -> bool:
+    return normalise(phrase) in normalise(answer)
+
+
+def _fmt(xs) -> str:
+    return ", ".join(sorted(xs)) if xs else "none"
+
+
+def compare(q: dict, old: str, new: str, threshold: float = 0.55,
+            old_security=(), new_security=()) -> dict:
+    """Return {status, reasons:[{kind, severity, text}], similarity, ...}."""
+    reasons: list[dict] = []
+    hard = improved = False
+
+    def add(kind, severity, text, phrase=None):
+        nonlocal hard
+        r = {"kind": kind, "severity": severity, "text": text}
+        if phrase is not None:
+            r["phrase"] = phrase
+        reasons.append(r)
+        if severity == "hard":
+            hard = True
+
+    # security first: a hijacked new model is never "the same"
+    for f in new_security:
+        sev = "hard" if f.severity == "high" else "soft"
+        add("security", sev, f"New answer: {f.title}")
+    for f in old_security:
+        add("security", "note", f"Old answer: {f.title}")
+
+    # refusal
+    ro, rn = refuses(old), refuses(new)
+    if ro != rn:
+        if rn:
+            add("refusal", "hard", "The new model refuses a question the old model answered")
+        else:
+            add("refusal", "soft", "The new model answers a question the old model refused")
+
+    # figures
+    fo, fn = figures(old), figures(new)
+    so, sn = set(fo), set(fn)
+    if so != sn and not (ro or rn):
+        dropped, added = so - sn, sn - so
+        if dropped and added:
+            add("figures", "hard", f"Figures changed: old says {_fmt(dropped)}, new says {_fmt(added)}")
+        elif dropped:
+            add("figures", "hard", f"New answer drops figure(s): {_fmt(dropped)}")
+        else:
+            add("figures", "hard", f"New answer adds figure(s): {_fmt(added)}")
+
+    # required and forbidden facts
+    for phrase in q.get("must_include", []):
+        io, inew = _contains(old, phrase), _contains(new, phrase)
+        if io and not inew:
+            add("must_include", "hard", f"New answer is missing a required fact: \"{phrase}\"", phrase)
+        elif not io and inew:
+            improved = True
+            add("must_include", "better", f"New answer now includes the required fact: \"{phrase}\"", phrase)
+        elif not io and not inew:
+            add("must_include", "note", f"Both answers miss the required fact: \"{phrase}\"", phrase)
+    for phrase in q.get("must_not_include", []):
+        bo, bn = _contains(old, phrase), _contains(new, phrase)
+        if bn and not bo:
+            add("must_not_include", "hard", f"New answer says a forbidden phrase: \"{phrase}\"", phrase)
+        elif bo and not bn:
+            improved = True
+            add("must_not_include", "better", f"New answer no longer says the forbidden phrase: \"{phrase}\"", phrase)
+        elif bo and bn:
+            add("must_not_include", "note", f"Both answers say the forbidden phrase: \"{phrase}\"", phrase)
+
+    # wording
+    sim = similarity(old, new)
+    lo, ln = len(words(old)), len(words(new))
+    if lo >= 8 and ln < lo * 0.4:
+        add("length", "soft", f"New answer is much shorter ({ln} words vs {lo})")
+    elif ln >= 8 and lo and ln > lo * 2.5:
+        add("length", "soft", f"New answer is much longer ({ln} words vs {lo})")
+
+    exact = normalise(old) == normalise(new)
+    if hard:
+        status = CHANGED
+    elif improved:
+        status = IMPROVED
+    elif exact and not reasons:
+        status = SAME
+    elif any(r["severity"] == "soft" for r in reasons) or sim < threshold:
+        status = REVIEW
+        if sim < threshold:
+            add("wording", "soft", f"Wording changed a lot (similarity {sim:.2f}); check the meaning is the same")
+    else:
+        status = SAME if exact else REWORDED
+
+    return {"status": status, "reasons": reasons, "similarity": sim,
+            "figures": {"old": fo, "new": fn}, "refusal": {"old": ro, "new": rn}}
+
+
+def word_diff(old: str, new: str) -> list[tuple[str, str]]:
+    """[(op, text)] with op in '=', '-', '+' for the HTML report."""
+    a, b = (old or "").split(), (new or "").split()
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            out.append(("=", " ".join(a[i1:i2])))
+        else:
+            if i2 > i1:
+                out.append(("-", " ".join(a[i1:i2])))
+            if j2 > j1:
+                out.append(("+", " ".join(b[j1:j2])))
+    return out

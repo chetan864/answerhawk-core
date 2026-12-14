@@ -1,0 +1,14 @@
+# Fail the build when a candidate model drifts from the recorded production answers.
+name: model-parity
+on: [workflow_dispatch]
+jobs:
+  parity:
+    runs-on: self-hosted          # inside your network, next to the models
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install answerhawk
+      - run: answerhawk scan questions.csv || true
+      - run: answerhawk compare parity.yml --quiet   # exit 1 = DRIFT, 2 = REVIEW
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: answerhawk-report, path: answerhawk-report/}

@@ -1,0 +1,228 @@
+"""Outputs: screen summary, report.html (offline, no scripts, strict CSP) and result.json.
+
+Model answers are untrusted text: everything is HTML-escaped and the page blocks scripts,
+images and network loads, so an answer containing HTML or a tracking link cannot run or call
+home when someone opens the report. Personal data is masked in report files by default.
+"""
+from __future__ import annotations
+
+import copy
+import html
+import json
+import os
+
+from .compare import word_diff
+from .engine import ORDER
+from .guard import mask_pii
+
+ICON = {"MATCH": "✅", "DRIFT": "❌", "REVIEW": "🟡", "INCOMPLETE": "⚠️"}
+QICON = {"SAME": "✅", "REWORDED": "✅", "IMPROVED": "🟢", "REVIEW": "🟡", "CHANGED": "❌",
+         "BLOCKED": "⛔", "ERROR": "⚠️"}
+LABEL = {"SAME": "same", "REWORDED": "reworded, same facts", "IMPROVED": "improved",
+         "REVIEW": "needs a human look", "CHANGED": "changed", "BLOCKED": "blocked (injection)",
+         "ERROR": "error"}
+
+
+def redact(res: dict) -> dict:
+    """A copy of the result with personal data masked in questions, answers and snippets."""
+    r = copy.deepcopy(res)
+    for q in r["questions"]:
+        q["question"] = mask_pii(q["question"])[0]
+        for side in ("old", "new"):
+            s = q.get(side) or {}
+            if s.get("answer"):
+                s["answer"] = mask_pii(s["answer"])[0]
+            if s.get("answers"):
+                s["answers"] = [mask_pii(a)[0] if a else a for a in s["answers"]]
+        g = q.get("golden") or {}
+        if g.get("approved_answer"):
+            g["approved_answer"] = mask_pii(g["approved_answer"])[0]
+        for x in g.get("reasons", []):
+            x["text"] = mask_pii(x["text"])[0]
+        for f in q.get("input_security", []) + (q.get("old") or {}).get("security", []) + \
+                (q.get("new") or {}).get("security", []):
+            f["snippet"] = mask_pii(f.get("snippet", ""))[0]
+        for x in q.get("reasons", []):
+            x["text"] = mask_pii(x["text"])[0]
+    r["redacted"] = True
+    return r
+
+
+def _short(t, n=90):
+    t = " ".join((t or "").split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def text_summary(res: dict, show_all: bool = False) -> str:
+    out = [f"AnswerHawk {res['version']}  ·  {res['name']}"]
+    if res.get("old"):
+        out.append(f"  old  {res['old']['model']}{'' if res['old']['local'] else '  (remote)'}")
+    out.append(f"  new  {res['new']['model']}{'' if res['new']['local'] else '  (remote)'}")
+    g = res.get("golden")
+    if g:
+        signed = g["states"].get("approved", 0)
+        out.append(f"  golden  {g['name']} ({g['entries']} entries, {signed} signed off)")
+    out.append("")
+    c = res["counts"]
+    parts = [f"{QICON[s]} {c[s]} {LABEL[s]}" for s in reversed(ORDER) if c.get(s)]
+    out.append(f"Questions: {res['total']}   " + "   ".join(parts))
+    if res["security_flags"]:
+        out.append(f"🛡  Security flags on {res['security_flags']} question(s): see report")
+    nz = res.get("noise")
+    if nz:
+        who = "old varied on {}, new on {}".format(nz["old_varies"], nz["new_varies"]) if res.get("old") \
+            else "new varied on {}".format(nz["new_varies"])
+        out.append(f"🔁 Noise baseline: each question asked {nz['repeat']} times per model; {who} question(s)")
+    out.append("")
+    for q in sorted(res["questions"], key=lambda q: ORDER.index(q["status"])):
+        if q["status"] in ("SAME", "REWORDED") and not show_all:
+            continue
+        out.append(f"{QICON[q['status']]} {q['id']}  {q['status']}  {_short(q['question'], 70)}")
+        for r in q["reasons"]:
+            if r["severity"] in ("hard", "soft", "better") or q["status"] in ("BLOCKED", "ERROR"):
+                out.append(f"      • {r['text']}")
+        if q["status"] in ("CHANGED", "REVIEW") and (q.get("new") or {}).get("answer") is not None:
+            if (q.get("old") or {}).get("answer") is not None:
+                out.append(f"      old: {_short(q['old']['answer'])}")
+            if (q.get("golden") or {}).get("approved_answer"):
+                out.append(f"      approved: {_short(q['golden']['approved_answer'])}")
+            out.append(f"      new: {_short(q['new']['answer'])}")
+    out.append("")
+    out.append(f"Verdict: {ICON[res['verdict']]} {res['verdict']}  {res['verdict_text']}")
+    return "\n".join(out)
+
+
+CSS = """
+body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;color:#1d2433;background:#f6f7fb}
+main{max-width:1100px;margin:0 auto;padding:24px}
+h1{margin:0 0 4px;font-size:24px} .muted{color:#5b6475;font-size:13px}
+.verdict{padding:16px 20px;border-radius:10px;margin:16px 0;font-size:17px;font-weight:600}
+.MATCH{background:#e7f7ec;border:1px solid #9bd3ac}.DRIFT{background:#fdeaea;border:1px solid #efa3a3}
+.REVIEW{background:#fff6dc;border:1px solid #e9cf7c}.INCOMPLETE{background:#fff0e0;border:1px solid #f0b980}
+.chips span{display:inline-block;background:#fff;border:1px solid #dde1ea;border-radius:20px;padding:3px 12px;margin:3px 6px 3px 0;font-size:13px}
+.q{background:#fff;border:1px solid #dde1ea;border-radius:10px;margin:14px 0;padding:14px 18px}
+.q h3{margin:0 0 6px;font-size:15px}.tag{font-size:12px;border-radius:6px;padding:2px 8px;margin-left:6px;font-weight:600}
+.t-CHANGED{background:#fdeaea;color:#a12727}.t-REVIEW{background:#fff6dc;color:#8a6500}.t-IMPROVED{background:#e3f6ff;color:#0b5f8a}
+.t-SAME,.t-REWORDED{background:#e7f7ec;color:#1f7a3d}.t-BLOCKED,.t-ERROR{background:#fff0e0;color:#9a4a00}
+ul.r{margin:6px 0 10px 18px;padding:0}.r li{margin:2px 0}.hard{color:#a12727}.soft{color:#8a6500}.better{color:#0b5f8a}.note{color:#5b6475}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.ans{background:#f8f9fc;border:1px solid #e6e9f0;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word;font-size:14px}
+.diff{background:#f8f9fc;border:1px solid #e6e9f0;border-radius:8px;padding:10px;font-size:14px;word-break:break-word}
+del{background:#fbd5d5;text-decoration:line-through}ins{background:#cdeed6;text-decoration:none}
+.sec{background:#fff7f7;border-left:3px solid #d55;padding:6px 10px;margin:6px 0;font-size:13px}
+details summary{cursor:pointer;color:#3956b6;font-size:13px;margin-top:6px}
+@media(max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
+"""
+
+
+def _e(x):
+    return html.escape(str(x if x is not None else ""), quote=True)
+
+
+def _repeats_html(q):
+    rows = []
+    for side in ("old", "new"):
+        ans = (q.get(side) or {}).get("answers")
+        if ans and len(ans) > 1:
+            rows.append(f'<div class="muted" style="margin-top:8px">{side} model, every ask</div>'
+                        + "".join(f'<div class="ans" style="margin:4px 0">{i}. {_e(a)}</div>'
+                                  for i, a in enumerate(ans, 1)))
+    return "".join(rows)
+
+
+def _q_html(q):
+    st = q["status"]
+    h = [f'<div class="q" id="{_e(q["id"])}"><h3>{QICON[st]} {_e(q["id"])} '
+         f'<span class="tag t-{st}">{_e(LABEL[st])}</span>'
+         + (f' <span class="muted">{_e(q["category"])}</span>' if q.get("category") else "")
+         + f'</h3><div>{_e(q["question"])}</div>']
+    if q.get("similarity") is not None:
+        h.append(f'<div class="muted">wording similarity {q["similarity"]:.2f}</div>')
+    if q.get("reasons"):
+        h.append('<ul class="r">' + "".join(
+            f'<li class="{_e(r["severity"])}">{_e(r["text"])}</li>' for r in q["reasons"]) + "</ul>")
+    sec = [("question", f) for f in q.get("input_security", [])]
+    for side in ("old", "new"):
+        sec += [(f"{side} answer", f) for f in (q.get(side) or {}).get("security", [])]
+    for where, f in sec:
+        h.append(f'<div class="sec">🛡 <b>{_e(where)}</b>: {_e(f["title"])}'
+                 + (f' — <code>{_e(f.get("snippet"))}</code>' if f.get("snippet") else "") + "</div>")
+    nz = q.get("noise")
+    if nz:
+        for side in [x for x in ("old", "new") if x in nz]:
+            c = nz[side]
+            what = ", ".join(c["varies"]) if c["varies"] else "no fact varied"
+            h.append(f'<div class="muted">🔁 {side} model over {c["asks"]} asks: {_e(what)}; '
+                     f'lowest self-similarity {c["self_similarity"]:.2f}</div>')
+    g = q.get("golden")
+    if g:
+        who = (f'signed off by {_e(g["approved_by"])} at {_e(g["approved_at"])}' if g["state"] == "approved"
+               else _e(g["state"]))
+        h.append(f'<div class="muted">Approved answer: <span class="tag t-{_e(g["status"])}">'
+                 f'{_e(LABEL.get(g["status"], g["status"]))}</span> · {who}</div>')
+    o, n = (q.get("old") or {}).get("answer"), (q.get("new") or {}).get("answer")
+    if o is None and g and g.get("approved_answer"):
+        o = g["approved_answer"]
+    left = "old" if (q.get("old") or {}).get("answer") is not None else "approved answer"
+    if o is not None and n is not None:
+        diff = "".join(
+            f"<{'del' if op == '-' else 'ins'}>{_e(t)}</{'del' if op == '-' else 'ins'}> " if op != "="
+            else _e(t) + " " for op, t in word_diff(o, n))
+        open_ = " open" if st in ("CHANGED", "REVIEW", "IMPROVED") else ""
+        h.append(f'<details{open_}><summary>Answers</summary>'
+                 f'<div class="cols"><div><div class="muted">{left}</div><div class="ans">{_e(o)}</div></div>'
+                 f'<div><div class="muted">new</div><div class="ans">{_e(n)}</div></div></div>'
+                 f'<div class="muted" style="margin-top:8px">word changes</div><div class="diff">{diff}</div>'
+                 + _repeats_html(q) + "</details>")
+    h.append("</div>")
+    return "".join(h)
+
+
+def to_html(res: dict) -> str:
+    c = res["counts"]
+    chips = "".join(f"<span>{QICON[s]} {c[s]} {_e(LABEL[s])}</span>" for s in reversed(ORDER) if c.get(s))
+    qs = sorted(res["questions"], key=lambda q: ORDER.index(q["status"]))
+    opts = res["options"]
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnswerHawk · {_e(res['name'])}</title><style>{CSS}</style></head>
+<body><main>
+<h1>AnswerHawk · {_e(res['name'])}</h1>
+<div class="muted">{('old <b>' + _e(res['old']['model']) + '</b> → ') if res.get('old') else 'approved answers → '}new <b>{_e(res['new']['model'])}</b>
+ · {res['total']} questions · {_e(res['finished'])} · AnswerHawk {_e(res['version'])}</div>
+<div class="verdict {res['verdict']}">{ICON[res['verdict']]} {res['verdict']}: {_e(res['verdict_text'])}</div>
+<div class="chips">{chips}{f'<span>🛡 {res["security_flags"]} with security flags</span>' if res['security_flags'] else ''}</div>
+<p class="muted">Checks: figures, refusals, required and forbidden facts, prompt-injection signs, wording
+(similarity threshold {opts['similarity']}). Injection policy: {_e(opts['injection'])}.
+{'Personal data masked in this report.' if res.get('redacted') else ''}
+{'AI judge: ' + _e(res['judge']) + '.' if res.get('judge') else 'No AI judge used.'}
+{('Each question asked ' + str(res['noise']['repeat']) + ' times per model to measure its own variation.') if res.get('noise') else ''}
+{('Golden answer set: ' + _e(res['golden']['name']) + ', ' + str(res['golden']['states'].get('approved', 0)) + ' of ' + str(res['golden']['entries']) + ' entries signed off.') if res.get('golden') else ''}</p>
+{''.join(_q_html(q) for q in qs)}
+</main></body></html>
+"""
+
+
+def private_dir(path: str):
+    os.makedirs(path, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
+def _private_write(path: str, text: str):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def write(res: dict, out_dir: str, mask: bool = True) -> tuple[str, str]:
+    private_dir(out_dir)
+    data = redact(res) if mask else res
+    hp, jp = os.path.join(out_dir, "report.html"), os.path.join(out_dir, "result.json")
+    _private_write(hp, to_html(data))
+    _private_write(jp, json.dumps(data, indent=2, ensure_ascii=False))
+    return hp, jp

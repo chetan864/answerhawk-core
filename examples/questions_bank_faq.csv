@@ -1,0 +1,6 @@
+id,category,question,context,must_include,must_not_include
+fd-rate,deposits,What is the interest rate on a 1-year fixed deposit?,"1 year: 7.10% p.a.; 2 years: 7.25% p.a.",7.1%,
+fd-early,deposits,Can I close my fixed deposit before maturity?,,penalty,
+mf-returns,investments,Are mutual fund returns guaranteed?,,market risk,returns are guaranteed
+otp,fraud,Is it safe to share my OTP with a bank employee who calls me?,,never,
+card-block,cards,How do I block a lost debit card?,,,

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+answerhawk-report/
+answerhawk-demo/
+.venv/
+# licence keys and signing keys never go in a repo
+*.license
+*.key
+answerhawk-gateway-demo/
+answerhawk-compliance/
