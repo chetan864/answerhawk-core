@@ -8,6 +8,8 @@ import re
 
 import yaml
 
+from . import regions
+
 DEFAULTS = {
     "temperature": 0,
     "timeout": 120,
@@ -20,6 +22,7 @@ DEFAULTS = {
     "allow_remote": False,   # offline by default
     "repeat": 1,             # asks per question per model; 2+ measures each model's own noise
     "golden_similarity": 0.0,  # 0 = do not judge wording against approved answers
+    "region": "IN",          # IN | US | UK | EU | SG | GENERIC: date order, currency, number style
 }
 
 
@@ -150,6 +153,10 @@ def load(path: str, overrides: dict | None = None) -> dict:
         raise ConfigError("options.repeat must be a whole number and options.golden_similarity a number")
     if not 1 <= opts["repeat"] <= 20:
         raise ConfigError("options.repeat must be between 1 and 20")
+    try:
+        opts["region"] = regions.get(opts["region"]).code
+    except regions.RegionError as e:
+        raise ConfigError(f"options.region: {e}")
     return {
         "name": str(cfg.get("name") or os.path.splitext(os.path.basename(path))[0]),
         "system_prompt": str(cfg.get("system_prompt") or ""),

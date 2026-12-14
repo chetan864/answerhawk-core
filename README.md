@@ -111,8 +111,32 @@ Use the temperature you run in production. `repeat: 1` (the default) behaves exa
 
 Written two ways, the same fact compares equal: `₹1,00,000` = `Rs 1 lakh` = `1 lakh rupees`;
 `₹1.5 crore`; `7.10 percent` = `7.1%`; `25 bps` = `0.25%`; `12 months` = `1-year` = `one year`;
-`31/03/2027` = `March 31, 2027` = `2027-03-31` (numeric dates are read day first unless the
-middle number is over 12).
+`31/03/2027` = `March 31, 2027` = `2027-03-31` (numeric dates are read in the region's order;
+if that order is impossible, the other one is used).
+
+### Region: how your customers write dates and amounts
+
+Set `region:` under `options:` in parity.yml, or pass `--region` to `answerhawk compare`. The
+default is `IN`, which behaves exactly as before.
+
+| Region | Numeric dates | Bare amounts are | `$` means | Numbers |
+|---|---|---|---|---|
+| `IN` | day first (04/05 = 4 May) | INR | USD | 1,00,000 and 100,000; lakh and crore expected |
+| `US` | month first (04/05 = 5 Apr) | USD | USD | 100,000 |
+| `UK` | day first | GBP | USD | 100,000 |
+| `EU` | day first (also 31.03.2027) | EUR | USD | 1.000,50 (decimal comma) |
+| `SG` | day first | SGD | SGD | 100,000 |
+| `GENERIC` | day first | left alone | USD | any; lakh and crore accepted |
+
+A bare amount and the same amount in the region's own currency count as one figure (`100,000`
+= `USD 100,000` in the US). `US$`, `S$`, `₹`, `€`, `£` and currency codes always mean what they
+say. Lakh and crore are always read correctly; outside India and `GENERIC`, a new answer that
+starts writing amounts in lakh or crore, or groups digits the Indian way (1,00,000), is flagged
+for a human look, because customers there may misread it.
+
+```
+answerhawk compare parity.yml --region US
+```
 
 ## Your first real comparison
 
@@ -167,7 +191,7 @@ says so and every free command works as before.
 
 ## Status
 
-v0.4: the free parity check with noise baseline and built-in AI security. Tested against fake
+v0.4.1: the free parity check, with a region switch, with noise baseline and built-in AI security. Tested against fake
 local models only; not yet run against a real model.
 
 Not in the free core: golden sign-off, the gateway and audit log, enforce mode and the compliance

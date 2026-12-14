@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- Region switch: `options.region` / `answerhawk compare --region` with `IN` (default, unchanged),
+  `US`, `UK`, `EU`, `SG` and `GENERIC`. It sets numeric date order (US is month first), the
+  currency a bare amount is taken to be in and what `$` means (SGD in Singapore), the number
+  style (EU decimal comma, 1.000,50) and whether lakh and crore are expected. Outside India, a new
+  answer that starts using lakh, crore or Indian digit grouping is flagged for review
+- `US$`, `S$`, `SGD`, `dollars`, `euros` and a currency sign after the amount (`50 €`) are read
+- A numeric date at the end of a sentence (`on 04/05/2027.`) is now read as a date
+- The region is shown in result.json, the HTML report and (when not `IN`) the screen summary
+- Plug-in interface version 2 (AnswerHawk Pro 0.4.1 or later)
+
 ## 0.4.0 (unreleased)
 
 - AnswerHawk is now open core. This package is the free parity check (MIT): `compare`, the noise

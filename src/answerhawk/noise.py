@@ -37,7 +37,7 @@ def typical(answers: list[str]) -> int:
     return scores.index(max(scores))
 
 
-def consistency(q: dict, answers: list[str]) -> dict:
+def consistency(q: dict, answers: list[str], region="IN") -> dict:
     """What varies across one model's own answers to one question."""
     n = len(answers)
     sims = [similarity(a, b) for a, b in combinations(answers, 2)]
@@ -45,7 +45,7 @@ def consistency(q: dict, answers: list[str]) -> dict:
     fig_sets = []
     for a, r in zip(answers, ref):
         if not r:
-            fs = sorted(set(figures(a)))
+            fs = sorted(set(figures(a, region)))
             if fs not in fig_sets:
                 fig_sets.append(fs)
     varies, detail = [], {}
@@ -94,12 +94,12 @@ def _status(reasons: list[dict], exact: bool) -> str:
 
 
 def assess(q: dict, olds: list[str], news: list[str], threshold: float,
-           old_security=(), new_security=()) -> dict:
+           old_security=(), new_security=(), region="IN") -> dict:
     """compare() for several asks per model. Returns compare()'s shape plus 'noise' and 'typical'."""
     io, in_ = typical(olds), typical(news)
     c = compare(q, olds[io], news[in_], threshold, old_security=old_security,
-                new_security=new_security)
-    co, cn = consistency(q, olds), consistency(q, news)
+                new_security=new_security, region=region)
+    co, cn = consistency(q, olds, region), consistency(q, news, region)
     reasons = []
 
     # 3. a hard fact difference only counts when no old ask agrees with any new ask on it
@@ -107,7 +107,7 @@ def assess(q: dict, olds: list[str], news: list[str], threshold: float,
     for r in c["reasons"]:
         if r["severity"] == "hard" and r["kind"] in _FACT_KINDS:
             if cross is None:
-                cross = [{_key(x) for x in compare(q, o, n, threshold)["reasons"]
+                cross = [{_key(x) for x in compare(q, o, n, threshold, region=region)["reasons"]
                           if x["severity"] == "hard"} for o, n in product(olds, news)]
             if any(_key(r) not in hard for hard in cross):
                 r = dict(r, severity="soft",

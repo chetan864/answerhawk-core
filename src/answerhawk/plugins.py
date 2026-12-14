@@ -13,7 +13,7 @@ import importlib.util
 
 from .config import ConfigError
 
-CORE_API = 1
+CORE_API = 2
 PRO_COMMANDS = ("golden", "serve", "audit", "license")
 WHAT = {
     "golden": "Golden answer sets with sign-off",

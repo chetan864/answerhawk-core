@@ -11,6 +11,7 @@ import html
 import json
 import os
 
+from . import regions
 from .compare import word_diff
 from .engine import ORDER
 from .guard import mask_pii
@@ -73,6 +74,9 @@ def text_summary(res: dict, show_all: bool = False) -> str:
         who = "old varied on {}, new on {}".format(nz["old_varies"], nz["new_varies"]) if res.get("old") \
             else "new varied on {}".format(nz["new_varies"])
         out.append(f"🔁 Noise baseline: each question asked {nz['repeat']} times per model; {who} question(s)")
+    region = (res.get("options") or {}).get("region", "IN")
+    if region != "IN":
+        out.append(f"🌐 Figures read for region {region}")
     out.append("")
     for q in sorted(res["questions"], key=lambda q: ORDER.index(q["status"])):
         if q["status"] in ("SAME", "REWORDED") and not show_all:
@@ -177,6 +181,14 @@ def _q_html(q):
     return "".join(h)
 
 
+def _region_line(opts: dict) -> str:
+    try:
+        reg = regions.get(opts.get("region") or "IN")
+    except regions.RegionError:
+        return ""
+    return f"Figures read for region {_e(reg.code)} ({_e(reg.name)})."
+
+
 def to_html(res: dict) -> str:
     c = res["counts"]
     chips = "".join(f"<span>{QICON[s]} {c[s]} {_e(LABEL[s])}</span>" for s in reversed(ORDER) if c.get(s))
@@ -196,6 +208,7 @@ def to_html(res: dict) -> str:
 <div class="chips">{chips}{f'<span>🛡 {res["security_flags"]} with security flags</span>' if res['security_flags'] else ''}</div>
 <p class="muted">Checks: figures, refusals, required and forbidden facts, prompt-injection signs, wording
 (similarity threshold {opts['similarity']}). Injection policy: {_e(opts['injection'])}.
+{_region_line(opts)}
 {'Personal data masked in this report.' if res.get('redacted') else ''}
 {'AI judge: ' + _e(res['judge']) + '.' if res.get('judge') else 'No AI judge used.'}
 {('Each question asked ' + str(res['noise']['repeat']) + ' times per model to measure its own variation.') if res.get('noise') else ''}

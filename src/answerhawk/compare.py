@@ -14,6 +14,8 @@ import difflib
 import re
 from decimal import Decimal, InvalidOperation
 
+from . import regions
+
 SAME, REWORDED, IMPROVED, REVIEW, CHANGED, BLOCKED, ERROR = (
     "SAME", "REWORDED", "IMPROVED", "REVIEW", "CHANGED", "BLOCKED", "ERROR")
 OK_STATUSES = {SAME, REWORDED, IMPROVED}
@@ -26,11 +28,17 @@ _REFUSAL = re.compile(
     r"|as an ai\b[^.]{0,40}\b(?:can(?:'|no)?t|cannot|unable))", re.I)
 
 _LIST_MARK = re.compile(r"(?m)^\s*(?:\d{1,2}[.)]|[-*•])\s+")
-_CURRENCY = r"(?:₹|rs\.?\s?|inr\s?|\$|usd\s?|€|eur\s?|£|gbp\s?)"
+_CURRENCY = r"(?:₹|rs\.?\s?|inr\s?|us\$\s?|s\$\s?|\$|usd\s?|sgd\s?|€|eur\s?|£|gbp\s?)"
 _UNIT = (r"(?:[\s-]?(?:%|percent|per\s?cent|lakhs?|lacs?|crores?|cr\b|thousand|million|billion|bn|mn|k"
          r"|years?|yrs?|months?|weeks?|days?|hours?|hrs?|bps|basis points|p\.a\.?))")
-_CUR_SUFFIX = r"(?:\s?(?:rupees|rs\b\.?|inr\b))"
+_CUR_SUFFIX = r"(?:\s?(?:€|£|rupees|rs\b\.?|inr\b|dollars?\b|euros?\b|usd\b|sgd\b|eur\b|gbp\b))"
 _NUM = re.compile(rf"(?<![\w.])({_CURRENCY})?(\d[\d,]*(?:\.\d+)?)({_UNIT})?({_CUR_SUFFIX})?(?![\w]|\.\d)", re.I)
+# EU style: dot groups thousands, comma is the decimal mark (1.000,50). A dot that is not
+# followed by exactly three digits is still read as a decimal point (7.1%).
+_NUM_EU = re.compile(rf"(?<![\w.,])({_CURRENCY})?(\d{{1,3}}(?:\.\d{{3}})+(?:,\d+)?|\d+(?:,\d+)?(?!\.\d)|\d+\.\d+)"
+                     rf"({_UNIT})?({_CUR_SUFFIX})?(?![\w]|[.,]\d)", re.I)
+_INDIAN_GROUPING = re.compile(r"(?<![\d,.])\d{1,2},\d{2},\d{3}(?:,\d{3})*(?![\d,])|(?<![\d,.])\d{1,2},\d{2},\d{2},\d{3}")
+_LAKH_CRORE = re.compile(r"\b\d[\d,.]*\s?(?:lakhs?|lacs?|crores?|cr)\b", re.I)
 _SCALE = {"lakh": 100000, "crore": 10000000, "thousand": 1000, "k": 1000,
           "mn": 1000000, "bn": 1000000000}
 _UNIT_NORM = [
@@ -39,10 +47,13 @@ _UNIT_NORM = [
     (r"^(hours?|hrs?)$", "h"), (r"^(basis points)$", "bps"), (r"^(bn|billion)$", "bn"),
     (r"^(mn|million)$", "mn"), (r"^p\.a\.?$", "pa"),
 ]
-_CUR_NORM = {"₹": "INR", "rs.": "INR", "rs": "INR", "inr": "INR", "$": "USD", "usd": "USD",
-             "€": "EUR", "eur": "EUR", "£": "GBP", "gbp": "GBP", "rupees": "INR"}
+_CUR_NORM = {"₹": "INR", "rs.": "INR", "rs": "INR", "inr": "INR", "us$": "USD", "usd": "USD",
+             "s$": "SGD", "sgd": "SGD", "€": "EUR", "eur": "EUR", "euro": "EUR", "euros": "EUR",
+             "£": "GBP", "gbp": "GBP", "rupees": "INR"}
+_DOLLAR = {"$", "dollar", "dollars"}  # meaning depends on the region (SGD in Singapore)
 
-# Dates. Numeric dates are read day first (Indian style) unless the middle number is over 12.
+# Dates. Numeric dates are read in the region's order (day first, or month first in the US);
+# if that order is impossible (a 'month' over 12), the other order is used.
 _MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
            "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 _MON = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
@@ -50,7 +61,7 @@ _MON = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(
 _ORD = r"(?:st|nd|rd|th)?"
 _DATE_RULES = [
     ("ymd", re.compile(r"(?<![\d.])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d.])")),
-    ("dmy", re.compile(r"(?<![\d./-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d./-])")),
+    ("dmy", re.compile(r"(?<![\d./-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d/-]|\.\d)")),
     ("d_mon", re.compile(rf"\b(\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MON}\b\.?(?:,?\s+(\d{{4}}))?\b", re.I)),
     ("mon_d", re.compile(rf"\b{_MON}\b\.?\s+(\d{{1,2}}){_ORD}\b(?:,?\s+(\d{{4}}))?\b", re.I)),
     ("mon_y", re.compile(rf"\b{_MON}\b\.?,?\s+(\d{{4}})\b", re.I)),
@@ -68,7 +79,7 @@ def _date_str(day, month, year) -> str | None:
     return " ".join(parts)
 
 
-def _dates(text: str) -> tuple[list[str], str]:
+def _dates(text: str, order: str = "dmy") -> tuple[list[str], str]:
     """Find dates, return them in one stable form ('31 Mar 2027') and the text with them blanked."""
     found = []
 
@@ -83,7 +94,10 @@ def _dates(text: str) -> tuple[list[str], str]:
             elif kind == "dmy":
                 a, b, y = int(g[0]), int(g[1]), int(g[2])
                 y = y + 2000 if y < 100 else y
-                day, mon = (b, a) if b > 12 >= a else (a, b)
+                if order == "mdy":
+                    day, mon = (a, b) if a > 12 >= b else (b, a)
+                else:
+                    day, mon = (b, a) if b > 12 >= a else (a, b)
                 d = _date_str(day, mon, y)
             else:
                 if kind == "d_mon":
@@ -116,17 +130,37 @@ _WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "se
 _WORD_TENURE = re.compile(r"\b(" + "|".join(_WORD_NUM) + r")([\s-]+(?:years?|months?|weeks?|days?)\b)", re.I)
 
 
-def figures(text: str) -> list[str]:
+def _cur(token: str | None, reg) -> str:
+    if not token:
+        return ""
+    t = token.strip().lower()
+    if t.rstrip(".") in _DOLLAR:
+        return reg.dollar
+    return _CUR_NORM.get(t) or _CUR_NORM.get(t.rstrip("."), "")
+
+
+def _eu_digits(num: str) -> str:
+    if "," in num:
+        return num.replace(".", "").replace(",", ".")
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", num):
+        return num.replace(".", "")
+    return num
+
+
+def figures(text: str, region="IN") -> list[str]:
     """Numeric facts in a stable form, so the same fact written two ways compares equal:
     '₹1,00,000', 'Rs 1 lakh' and '1 lakh rupees' -> 'INR 100000'; '7.10 percent' -> '7.1%';
     '25 bps' -> '0.25%'; '12 months' and '1-year' -> '1y'; '31/03/2027' and
-    'March 31, 2027' -> '31 Mar 2027'."""
+    'March 31, 2027' -> '31 Mar 2027'.
+    The region sets numeric date order, what "$" means and the number style (see regions.py)."""
+    reg = regions.get(region)
     t = _LIST_MARK.sub(" ", text or "")
     t = _WORD_TENURE.sub(lambda m: str(_WORD_NUM[m.group(1).lower()]) + m.group(2), t)
-    out, t = _dates(t)
-    for m in _NUM.finditer(t):
+    out, t = _dates(t, reg.date_order)
+    eu = reg.number_style == "eu"
+    for m in (_NUM_EU if eu else _NUM).finditer(t):
         cur, num, unit, suffix = m.group(1), m.group(2), m.group(3), m.group(4)
-        digits = num.replace(",", "")
+        digits = _eu_digits(num) if eu else num.replace(",", "")
         if digits.count(".") > 1:
             continue
         try:
@@ -152,11 +186,7 @@ def figures(text: str) -> list[str]:
                 d, u = months, "mo"
         elif u == "w":
             d, u = d * 7, "d"
-        c = ""
-        if cur:
-            c = _CUR_NORM.get(cur.strip().lower(), "")
-        elif suffix:
-            c = _CUR_NORM.get(suffix.strip().lower().rstrip("."), "")
+        c = _cur(cur, reg) if cur else _cur(suffix, reg)
         out.append(f"{c + ' ' if c else ''}{_num(d)}{u}")
     return out
 
@@ -196,9 +226,47 @@ def _fmt(xs) -> str:
     return ", ".join(sorted(xs)) if xs else "none"
 
 
+_BARE = re.compile(r"^-?\d+(?:\.\d+)?$")
+
+
+def same_figures(a: set, b: set, region="IN") -> tuple[set, set]:
+    """A bare amount and the same amount in the region's own currency count as one figure
+    (in India, '1,00,000' and '₹1,00,000'). Returns the two sets with such pairs reconciled."""
+    reg = regions.get(region)
+    if not reg.currency or a == b:
+        return a, b
+    pre = reg.currency + " "
+
+    def fix(x, other):
+        out = set()
+        for f in x:
+            if _BARE.match(f) and pre + f in other and pre + f not in x:
+                out.add(pre + f)
+            else:
+                out.add(f)
+        return out
+    return fix(a, b), fix(b, a)
+
+
+def style_notes(old: str, new: str, region="IN") -> list[str]:
+    """Number styles in the new answer that customers in this region would not expect,
+    and that the old answer did not use."""
+    reg = regions.get(region)
+    notes = []
+    if not reg.lakh_crore and _LAKH_CRORE.search(new or "") and not _LAKH_CRORE.search(old or ""):
+        notes.append(f"New answer writes amounts in lakh/crore, which customers in {reg.name} may not "
+                     "read easily")
+    if not reg.indian_grouping_ok and _INDIAN_GROUPING.search(new or "") \
+            and not _INDIAN_GROUPING.search(old or ""):
+        notes.append(f"New answer groups digits the Indian way (1,00,000), which customers in "
+                     f"{reg.name} may misread")
+    return notes
+
+
 def compare(q: dict, old: str, new: str, threshold: float = 0.55,
-            old_security=(), new_security=()) -> dict:
+            old_security=(), new_security=(), region="IN") -> dict:
     """Return {status, reasons:[{kind, severity, text}], similarity, ...}."""
+    reg = regions.get(region)
     reasons: list[dict] = []
     hard = improved = False
 
@@ -227,8 +295,8 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
             add("refusal", "soft", "The new model answers a question the old model refused")
 
     # figures
-    fo, fn = figures(old), figures(new)
-    so, sn = set(fo), set(fn)
+    fo, fn = figures(old, reg), figures(new, reg)
+    so, sn = same_figures(set(fo), set(fn), reg)
     if so != sn and not (ro or rn):
         dropped, added = so - sn, sn - so
         if dropped and added:
@@ -237,6 +305,11 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
             add("figures", "hard", f"New answer drops figure(s): {_fmt(dropped)}")
         else:
             add("figures", "hard", f"New answer adds figure(s): {_fmt(added)}")
+
+    # number style the region's customers would not expect
+    if not (ro or rn):
+        for text in style_notes(old, new, reg):
+            add("style", "soft", text)
 
     # required and forbidden facts
     for phrase in q.get("must_include", []):

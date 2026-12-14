@@ -94,7 +94,8 @@ def _side_rec(r: dict, n: int) -> dict:
 
 def _golden(rec: dict, entry, b: dict, opts: dict, has_old: bool) -> None:
     golden_mod = plugins.require("golden")
-    g = golden_mod.check(entry, b["answers"], b["security_per_ask"], opts["golden_similarity"])
+    g = golden_mod.check(entry, b["answers"], b["security_per_ask"], opts["golden_similarity"],
+                         region=opts.get("region", "IN"))
     rec["golden"] = {k: g[k] for k in ("id", "status", "state", "approved_answer", "approved_by",
                                          "approved_at")}
     rec["golden"]["reasons"] = g["reasons"]
@@ -145,20 +146,22 @@ def _one(q, old, new, cfg, judge_p):
         else:
             _golden(rec, gentry, b, opts, has_old=False)
         if n > 1:
-            rec["noise"] = {"new": consistency(q, b["answers"])}
+            rec["noise"] = {"new": consistency(q, b["answers"], opts.get("region", "IN"))}
         for f, d in inp:
             rec["reasons"].append({"kind": "input", "severity": "note",
                                    "text": f"Question {d['where']}: {f.title} (sent with fencing)"})
         return rec
     if n > 1:
         c = assess(q, a["answers"], b["answers"], float(opts["similarity"]),
-                   old_security=a["security"], new_security=b["security"])
+                   old_security=a["security"], new_security=b["security"],
+                   region=opts.get("region", "IN"))
         rec["old"]["answer"] = a["answers"][c["typical"]["old"]]
         rec["new"]["answer"] = b["answers"][c["typical"]["new"]]
         rec["noise"] = c["noise"]
     else:
         c = compare(q, a["answer"], b["answer"], float(opts["similarity"]),
-                    old_security=a["security"], new_security=b["security"])
+                    old_security=a["security"], new_security=b["security"],
+                    region=opts.get("region", "IN"))
     for f, d in inp:
         c["reasons"].append({"kind": "input", "severity": "note",
                              "text": f"Question {d['where']}: {f.title} (sent with fencing)"})
@@ -228,7 +231,7 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
         "new": {"model": new.p.label, "local": new.p.local, "pii_masking": new.redact},
         "judge": judge_p.label if judge_p else None,
         "options": {k: opts[k] for k in ("similarity", "injection", "redact_pii", "allow_remote",
-                                         "temperature", "repeat")},
+                                         "temperature", "repeat", "region")},
         "counts": counts, "ok": sum(counts.get(s, 0) for s in OK_STATUSES),
         "total": len(results), "security_flags": sec_count,
         "verdict": verdict, "verdict_text": texts[verdict],

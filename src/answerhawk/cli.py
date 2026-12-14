@@ -13,6 +13,7 @@ from .config import ConfigError, load, load_questions
 from .demo import write_demo
 from .engine import EXIT, run
 from .providers import ProviderError
+from .regions import REGIONS as REGION_CODES
 from .report import redact, text_summary, write
 
 TEMPLATE = """\
@@ -55,6 +56,7 @@ options:
   redact_pii: auto      # mask cards, PAN, Aadhaar, email, phone before sending to a non-local model
   allow_remote: false   # true only if sending questions off this network is approved
   temperature: 0
+  region: IN            # IN | US | UK | EU | SG | GENERIC: date order, currency, number style
   # workers: 4          # questions in parallel
 """
 
@@ -72,7 +74,7 @@ def _out_dir(args, cfg_path):
 
 def cmd_compare(args) -> int:
     over = {"similarity": args.similarity, "injection": args.injection, "workers": args.workers,
-            "repeat": getattr(args, "repeat", None)}
+            "repeat": getattr(args, "repeat", None), "region": getattr(args, "region", None)}
     cfg = load(args.config, over)
     only = [x.strip() for x in args.only.split(",")] if args.only else None
     res = run(cfg, only=only, limit=args.limit, progress=not args.quiet)
@@ -98,6 +100,7 @@ def cmd_demo(args) -> int:
     print(f"Demo files: {cfg_path}\n")
     args.config, args.out = cfg_path, None
     args.similarity = args.injection = args.workers = args.only = args.limit = args.repeat = None
+    args.region = None
     args.no_mask = args.all = False
     code = cmd_compare(args)
     print("\nThat was offline, with two built-in fake models. Next: answerhawk init")
@@ -175,6 +178,8 @@ def main(argv=None) -> int:
     c.add_argument("--injection", choices=["warn", "block", "off"], help="override options.injection")
     c.add_argument("--workers", type=int, help="questions in parallel")
     c.add_argument("--repeat", type=int, help="ask each question N times per model to measure its own noise")
+    c.add_argument("--region", type=str.upper, choices=list(REGION_CODES),
+                   help="override options.region (date order, default currency, number style)")
     c.add_argument("--all", action="store_true", help="list every question on screen, not only differences")
     c.add_argument("--no-mask", action="store_true", help="do not mask personal data in reports")
     c.add_argument("--quiet", action="store_true", help="no progress line")
