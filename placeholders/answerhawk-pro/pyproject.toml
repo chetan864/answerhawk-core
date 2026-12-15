@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "answerhawk-pro"
+version = "0.0.1"
+description = "Name held for AnswerHawk Pro. This package contains no code. The free tool is: pip install answerhawk"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Chetan" }]
+classifiers = ["Development Status :: 1 - Planning"]
+
+[project.urls]
+Source = "https://github.com/chetan864/answerhawk-core"
+
+[tool.setuptools]
+packages = []
