@@ -1,9 +1,9 @@
 name: release
-# Publishes the free AnswerHawk core to PyPI when a version tag (v*) is pushed.
+# Publishes the free AnswerHawk core to PyPI when a GitHub release (tag v<version>) is published.
 # Uses PyPI trusted publishing (OIDC): no password or API token is stored anywhere.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: read
