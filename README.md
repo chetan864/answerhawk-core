@@ -13,7 +13,7 @@ in plain English, what changed: *"Figures changed: old says 6.8%, new says 7.1%"
 It runs offline. Your questions never leave your network.
 
 ```
-pip install git+https://github.com/chetan864/answerhawk-core   # not on PyPI yet
+pip install answerhawk      # or: pip install git+https://github.com/chetan864/answerhawk-core
 answerhawk demo              # parity check: old model vs new model, offline
 ```
 
