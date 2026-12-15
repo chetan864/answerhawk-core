@@ -1,0 +1,40 @@
+name: reserve-pro
+# Publishes the "answerhawk-pro" name-holder to PyPI, so no one else can publish a fake
+# package under that name. It holds no code: AnswerHawk Pro itself is not distributed here.
+# Runs when the placeholder folder changes. Uses PyPI trusted publishing (no password or token).
+on:
+  push:
+    branches: [main]
+    paths: ["placeholders/answerhawk-pro/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install build twine
+      - run: python -m build placeholders/answerhawk-pro --outdir dist
+      - name: Make sure the name-holder has no code in it
+        run: |
+          ! python -m zipfile -l dist/*.whl | grep -E "\.py\b"
+      - run: twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with: {name: dist-pro-placeholder, path: dist/}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-pro
+      url: https://pypi.org/project/answerhawk-pro/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: dist-pro-placeholder, path: dist/}
+      - uses: pypa/gh-action-pypi-publish@release/v1
