@@ -25,6 +25,7 @@ DEFAULTS = {
     "region": "IN",          # auto | global | IN | US | UK | EU | SG | AE (see regions.py)
     "notify": None,          # Slack / Teams / webhook address for a verdict-only alert (notify.py)
     "notify_kind": None,     # slack | teams | json; guessed from the address when left out
+    "source_rows": True,     # show the changed rows of text/CSV sources in the trail (trail.py)
 }
 
 
@@ -149,6 +150,7 @@ def load(path: str, overrides: dict | None = None) -> dict:
     opts["injection"] = str(opts["injection"]).lower()
     rp = opts["redact_pii"]
     opts["redact_pii"] = "auto" if str(rp).lower() == "auto" else bool(rp)
+    opts["source_rows"] = str(opts.get("source_rows", True)).strip().lower() not in ("false", "0", "no", "off")
     try:
         opts["repeat"] = int(opts["repeat"])
         opts["golden_similarity"] = float(opts["golden_similarity"])

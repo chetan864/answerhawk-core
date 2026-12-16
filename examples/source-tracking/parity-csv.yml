@@ -1,0 +1,16 @@
+name: claude-after-rate-table-update
+questions: questions.csv
+old:                       # what the assistant said in December
+  provider: replay
+  file: claude_run1.jsonl
+  model: claude-opus
+  sources:
+    rate_sheet: {file: rates_2026-12.csv, version: "Rates Dec 2026"}
+    faq: {file: faq.md, version: "FAQ v7"}
+new:                       # what it says after the January rate sheet
+  provider: replay
+  file: claude_run2_after_update.jsonl
+  model: claude-opus
+  sources:
+    rate_sheet: {file: rates_2027-01.csv, version: "Rates Jan 2027"}
+    faq: {file: faq.md, version: "FAQ v7"}

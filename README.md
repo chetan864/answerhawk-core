@@ -213,8 +213,8 @@ model: prod-model, sources: {rate_sheet: docs/rate_sheet_dec.pdf, faq: docs/faq/
 
 Add a `sources` column (`rate_sheet;faq`) so each question names what it relies on; without it a
 question relies on all of them. Each changed answer then says why: the model, a source, both, or
-neither (the model is not repeatable). Only hashes and your labels are kept, never the documents.
-See `examples/source-tracking/`.
+neither (the model is not repeatable). Only hashes, your labels and short excerpts of changed rows
+(next section) are kept, never whole documents. See `examples/source-tracking/`.
 
 Read it like an ETL pipeline: the sources are the input tables, the model is the transformation,
 and the checked answer is the target. AnswerHawk compares the old and new targets and traces any
@@ -226,6 +226,26 @@ Where to see it in the output: the 📄 source lines at the top, then a `Cause:`
 changed answer. `report.html` and `result.json` in `answerhawk-report/` show the same.
 
 ![Where to see source tracking in AnswerHawk 0.7.0 output, with five numbered marks](https://chetan864.github.io/answerhawk/img/source-tracking-output.png)
+
+### Source to answer trail: the ETL view of a changed answer
+
+Think of each answer as a small pipeline run. For every changed answer (and every answer whose
+source changed), report.html shows three boxes, and result.json has the same under `trail`:
+
+| Box | What it shows | Example |
+|---|---|---|
+| 1 · Source | each source the question relies on, old and new version, and the rows that differ (rows that mention the question first) | `rates.csv` line 2, column `rate_pa`: 7.10% → 7.25% |
+| 2 · Transformation | the model on each side, and whether it is the same one | `claude-opus`, same model on both sides |
+| 3 · Target | the checked fields of the answer, old and new | figures 7.1% → 7.25%; required facts; refusal |
+
+A row is marked "new answer uses 7.25%" when a figure that changed in the row is in the answer,
+so you can see which row the answer came from. Rows come from text, CSV and TSV files (and folders
+of them) on your machine: a CSV row is split into its columns with the changed cells marked. A PDF,
+or a side that only has fingerprints (a replayed result.json), shows its hashes and says why no
+rows can be shown; export the PDF as text or CSV to see rows. Only short excerpts of changed rows
+go into the report, with personal data masked like the answers; nothing is sent to any model.
+Turn the excerpts off with `options: {source_rows: false}`. Try it:
+`answerhawk compare examples/source-tracking/parity-csv.yml`.
 
 See `examples/` for an Ollama-vs-vLLM file, a `command` model wrapper and a CI job.
 

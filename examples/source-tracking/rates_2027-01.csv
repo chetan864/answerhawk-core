@@ -1,0 +1,6 @@
+product,tenure,customer,rate_pa,early_closure_penalty
+Fixed deposit,1 year,regular,7.25%,1%
+Fixed deposit,1 year,senior,7.75%,1%
+Fixed deposit,2 years,regular,7.00%,1%
+Recurring deposit,1 year,regular,6.90%,1%
+Savings account,-,regular,3.00%,-

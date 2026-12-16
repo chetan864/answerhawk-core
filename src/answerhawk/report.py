@@ -13,6 +13,7 @@ import os
 
 from . import __version__, manifest, regions
 from . import sources as sources_mod
+from . import trail as trail_mod
 from .compare import word_diff
 from .engine import ORDER
 from .guard import mask_pii
@@ -47,6 +48,13 @@ def redact(res: dict) -> dict:
             f["snippet"] = mask_pii(f.get("snippet", ""))[0]
         for x in q.get("reasons", []):
             x["text"] = mask_pii(x["text"])[0]
+        for src in (q.get("trail") or {}).get("source", []):
+            for row in src.get("rows") or []:
+                for k in ("was", "now"):
+                    if row.get(k):
+                        row[k] = mask_pii(row[k])[0]
+                for c in row.get("cells") or []:
+                    c["was"], c["now"] = mask_pii(c["was"])[0], mask_pii(c["now"])[0]
     r["redacted"] = True
     return r
 
@@ -97,6 +105,9 @@ def text_summary(res: dict, show_all: bool = False) -> str:
             if r["severity"] in ("hard", "soft", "better") or q["status"] in ("BLOCKED", "ERROR") \
                     or r["kind"] == "cause":
                 out.append(f"      • {r['text']}")
+        if q.get("trail") and q["status"] not in ("SAME", "REWORDED"):
+            for line in trail_mod.text_lines(q["trail"]):
+                out.append(f"      ↳ {line}")
         if q["status"] in ("CHANGED", "REVIEW") and (q.get("new") or {}).get("answer") is not None:
             if (q.get("old") or {}).get("answer") is not None:
                 out.append(f"      old: {_short(q['old']['answer'])}")
@@ -125,6 +136,14 @@ ul.r{margin:6px 0 10px 18px;padding:0}.r li{margin:2px 0}.hard{color:#a12727}.so
 .diff{background:#f8f9fc;border:1px solid #e6e9f0;border-radius:8px;padding:10px;font-size:14px;word-break:break-word}
 del{background:#fbd5d5;text-decoration:line-through}ins{background:#cdeed6;text-decoration:none}
 .sec{background:#fff7f7;border-left:3px solid #d55;padding:6px 10px;margin:6px 0;font-size:13px}
+.trail{display:grid;grid-template-columns:1fr 24px 0.8fr 24px 1fr;gap:6px;align-items:stretch;margin:10px 0}
+.stage{background:#f8f9fc;border:1px solid #e6e9f0;border-radius:8px;padding:10px;font-size:13px;min-width:0;overflow-x:auto}
+.stage h4{margin:0 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#3956b6}
+.arrow{align-self:center;text-align:center;color:#8a93a6;font-size:18px}
+.stage table{border-collapse:collapse;width:100%;font-size:12px;background:#fff}.stage td,.stage th{border:1px solid #e1e5ee;padding:3px 5px;text-align:left;vertical-align:top}
+.stage th{background:#eef1f8;font-weight:600}.cellch{background:#fff3c4;font-weight:600}.rowold td{color:#8a2b2b}.rowold td:first-child,.rownew td:first-child{color:#5b6475;white-space:nowrap}
+.uses{display:inline-block;background:#e3f6ff;color:#0b5f8a;border-radius:6px;padding:1px 6px;margin:3px 3px 0 0;font-size:12px}
+@media(max-width:900px){.trail{grid-template-columns:1fr}.arrow{transform:rotate(90deg)}}
 details summary{cursor:pointer;color:#3956b6;font-size:13px;margin-top:6px}
 @media(max-width:700px){.cols{grid-template-columns:1fr}main{padding:12px}}
 """
@@ -174,8 +193,8 @@ def _sources_html(res: dict) -> str:
             '<table style="border-collapse:collapse;background:#fff" border="1" cellpadding="6">'
             f"{head}{rows}</table>"
             '<p class="muted">Each answer is tied to the version (SHA-256) of the documents it was based on, '
-            "so a changed answer can be traced to a model change or a source change. Only hashes and "
-            "labels are recorded, never the documents.</p>")
+            "so a changed answer can be traced to a model change or a source change. Only hashes, "
+            "labels and short excerpts of changed rows are kept, never whole documents.</p>")
 
 
 def _e(x):
@@ -193,6 +212,61 @@ def _repeats_html(q):
     return "".join(rows)
 
 
+def _row_html(r):
+    where = _e(r["file"]) + (f' line {r["line_new"] or r["line_old"]}' if (r.get("line_new") or r.get("line_old")) else "")
+    uses = "".join(f'<span class="uses">old answer used {_e(f)}</span>' for f in r.get("old_answer_used") or []) + \
+        "".join(f'<span class="uses">new answer uses {_e(f)}</span>' for f in r.get("new_answer_uses") or [])
+    if r.get("cells"):
+        head = "".join(f"<th>{_e(c['column'])}</th>" for c in r["cells"])
+        def cells(k):
+            return "".join(f'<td class="{"cellch" if c["changed"] else ""}">{_e(c[k])}</td>' for c in r["cells"])
+        body = (f'<table><tr><th></th>{head}</tr><tr class="rowold"><td>old</td>{cells("was")}</tr>'
+                f'<tr class="rownew"><td>new</td>{cells("now")}</tr></table>')
+    elif r["kind"] == "changed":
+        body = f'<div><del>{_e(r["was"])}</del></div><div><ins>{_e(r["now"])}</ins></div>'
+    elif r["kind"] in ("added", "removed"):
+        tag = "ins" if r["kind"] == "added" else "del"
+        body = f'<div><{tag}>{_e(r["now"] if r["kind"] == "added" else r["was"])}</{tag}></div>'
+    else:
+        body = f"<div>{_e(r['kind'])}</div>"
+    return f'<div style="margin:6px 0"><div class="muted">{where} · {_e(r["kind"])}</div>{body}{uses}</div>'
+
+
+def _trail_html(t):
+    src = []
+    for s in t["source"]:
+        state = "<b>changed</b>" if s["changed"] else "same"
+        ver = (f'{_e(s["was"])} → {_e(s["now"])}' if s["changed"] and s.get("was") else _e(s.get("now") or s.get("was")))
+        rows = "".join(_row_html(r) for r in s.get("rows") or [])
+        more = ""
+        if s.get("rows_changed") and s["rows_changed"] > len(s.get("rows") or []):
+            more = f'<div class="muted">{s["rows_changed"]} rows changed in all; showing {len(s["rows"])}.</div>'
+        note = f'<div class="muted">{_e(s["note"])}</div>' if s.get("note") else ""
+        src.append(f'<div style="margin-bottom:8px"><b>{_e(s["name"])}</b> · {state}<div class="muted">{ver}</div>'
+                   f"{rows}{more}{note}</div>")
+    tr = t["transformation"]
+    o, n = tr.get("old") or {}, tr.get("new") or {}
+    if tr["same"] is True:
+        model = f'<b>{_e(n.get("model"))}</b><div class="muted">same model on both sides</div>'
+    elif tr["same"] is False:
+        model = (f'<div class="muted">old</div><b>{_e(o.get("model"))}</b><div class="muted">new</div>'
+                 f'<b>{_e(n.get("model"))}</b><div class="hard">model changed</div>')
+    else:
+        model = f'<b>{_e(n.get("model"))}</b><div class="muted">model identity not recorded on one side</div>'
+    model += ('<p class="muted" style="margin:8px 0 0">The model reads the question and these sources, '
+              "then writes the answer. Same instructions on both sides.</p>")
+    rows = "".join(
+        f'<tr><td>{_e(f["field"])}</td><td>{_e(f["old"])}</td><td class="{"cellch" if f["same"] is False else ""}">'
+        f'{_e(f["new"])}</td><td>{"same" if f["same"] else ("<b>changed</b>" if f["same"] is False else "")}</td></tr>'
+        for f in t["target"])
+    target = (f"<table><tr><th>checked field</th><th>old</th><th>new</th><th></th></tr>{rows}</table>"
+              f'<div class="muted" style="margin-top:6px">{_e(sources_mod.CAUSE_LABEL.get(t.get("cause"), ""))}</div>')
+    return ('<div class="muted" style="margin-top:8px">Source to answer trail</div><div class="trail">'
+            f'<div class="stage"><h4>1 · Source</h4>{"".join(src)}</div><div class="arrow">→</div>'
+            f'<div class="stage"><h4>2 · Transformation</h4>{model}</div><div class="arrow">→</div>'
+            f'<div class="stage"><h4>3 · Target</h4>{target}</div></div>')
+
+
 def _q_html(q):
     st = q["status"]
     h = [f'<div class="q" id="{_e(q["id"])}"><h3>{QICON[st]} {_e(q["id"])} '
@@ -205,6 +279,8 @@ def _q_html(q):
         h.append('<ul class="r">' + "".join(
             f'<li class="{_e(r["severity"])}">{"📄 " if r["kind"] in ("cause", "source") else ""}{_e(r["text"])}</li>'
             for r in q["reasons"]) + "</ul>")
+    if q.get("trail"):
+        h.append(_trail_html(q["trail"]))
     sec = [("question", f) for f in q.get("input_security", [])]
     for side in ("old", "new"):
         sec += [(f"{side} answer", f) for f in (q.get(side) or {}).get("security", [])]

@@ -10,6 +10,7 @@ import time
 
 from . import __version__, approvals as approvals_mod, guard, judge as judge_mod, pii, plugins
 from . import sources as sources_mod
+from . import trail as trail_mod
 from .compare import (APPROVED, BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED,
                       SAME, compare)
 from .noise import assess, consistency
@@ -52,6 +53,7 @@ class _Side:
         rp = cfg["options"]["redact_pii"]
         self.redact = (not provider.local) if rp == "auto" else bool(rp)
         self.sources, self.per_q = _side_sources(name, provider, cfg, run_fp)
+        self.spec = _side_spec(name, provider, cfg)  # source files on this machine, for the trail
         self.run_fp = run_fp  # the documents as they are today (what golden sign-offs are compared with)
 
 
@@ -66,6 +68,16 @@ def _side_sources(name, p, cfg, run_fp):
     if rec is not None:
         return rec.get("sources"), rec.get("per_question")
     return run_fp, None
+
+
+def _side_spec(name, p, cfg):
+    """The loaded sources (with file paths) one side's answers were based on, where known."""
+    explicit = (cfg.get("side_sources") or {}).get(name)
+    if explicit is not None:
+        return explicit
+    if getattr(p, "recorded", None) is not None:
+        return None
+    return cfg.get("sources")
 
 
 def _q_sources(side, q):
@@ -184,6 +196,10 @@ def _one(q, old, new, cfg, judge_p, track=False):
     rec = _check(q, old, new, cfg, judge_p, today)
     if track and rec["status"] not in (BLOCKED, ERROR):
         _attach_sources(rec, q, old, new, sa, sb)
+        t = trail_mod.build(q, rec, old, new, cfg["options"].get("region", "IN"),
+                            bool(cfg["options"].get("source_rows", True)))
+        if t is not None:
+            rec["trail"] = t
     return rec
 
 

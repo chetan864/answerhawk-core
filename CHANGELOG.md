@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.1 (2026-12-16)
+
+Source to answer trail: the ETL view of a changed answer. For every changed answer, and every
+answer whose source changed, report.html shows Source → Transformation → Target, and result.json
+has the same under `trail`:
+
+- Source: each source the question relies on, old and new version, and the rows that differ
+  between the two files (text, CSV, TSV, or folders of them), the rows that mention the question
+  first. CSV rows are split into columns with the changed cells marked. A row is tagged "new
+  answer uses 7.25%" when a figure that changed in it is in the answer
+- Transformation: the model on each side, same or changed
+- Target: the answer's checked fields old and new (figures, required facts, forbidden phrases,
+  wording, refusal) and the cause
+- The screen summary prints the same in a few lines under each changed question
+- PDFs and recorded runs (hashes only) say why no rows can be shown. Excerpts are short, masked
+  like the answers, HTML-escaped, and never sent to a model. `options.source_rows: false` turns
+  them off
+- New example `examples/source-tracking/parity-csv.yml` with a rate table in CSV
+- Works with AnswerHawk Pro 0.7.0 unchanged
+
 ## 0.7.0 (2026-12-16)
 
 Source tracking: when an answer changes, AnswerHawk now says whether the model changed it, a

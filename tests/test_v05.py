@@ -303,7 +303,8 @@ def test_alert_carries_counts_only(tmp_path, hook):
              "id,question\nfd,What is my FD rate? priya@example.com\n")
     res = run(load(p), progress=False)
     for kind in ("slack", "teams", "json"):
-        body = json.dumps(notify.payload(kind, notify.facts(res)))
+        # the tool's own version number (0.7.1) is not the answer's figure 7.1%
+        body = json.dumps(notify.payload(kind, notify.facts(res))).replace(res["version"], "<version>")
         for secret in ("ABCPE1234F", "priya", "FD rate", "7.1"):
             assert secret not in body, (kind, secret)
     assert notify.send(hook, res) == "json" and _Hook.got[0]["verdict"] == "DRIFT"

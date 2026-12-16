@@ -29,3 +29,16 @@ In the output, look for the 📄 source lines at the top and the `Cause:` line u
 answer. The same lines are in `answerhawk-report/report.html` and `result.json`.
 
 ![Where to see source tracking in the output](https://chetan864.github.io/answerhawk/img/source-tracking-output.png)
+
+## The same, with the rate sheet as a table
+
+```
+answerhawk compare parity-csv.yml
+```
+
+`rates_2026-12.csv` and `rates_2027-01.csv` are the rate sheet as a table (product, tenure,
+customer, rate_pa, early_closure_penalty). Three rows changed in January. For the FD rate
+question the report shows the source to answer trail: the 1-year regular FD row first, with its
+`rate_pa` cell 7.10% → 7.25% marked and tagged "new answer uses 7.25%", then the model (same on
+both sides), then the answer's checked fields (figures 7.1% → 7.25%). The recurring deposit row
+changed too but is not shown for this question, because it has nothing to do with it.

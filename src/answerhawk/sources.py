@@ -22,8 +22,9 @@ A question can name the sources it relies on (a `sources` column, separated by ;
 without one it relies on all of them. A question's `context` (passages sent with it) is
 tracked too, as the source "context".
 
-Only hashes, sizes and the labels you give are recorded, never the documents themselves, and
-nothing here is sent to any model. All of it works offline.
+Only hashes, sizes and the labels you give are recorded here, never the documents themselves,
+and nothing here is sent to any model. All of it works offline. (The trail in trail.py adds
+short excerpts of the rows that changed, read from the same files on this machine.)
 """
 from __future__ import annotations
 
