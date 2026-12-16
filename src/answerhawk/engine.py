@@ -168,9 +168,21 @@ def _one(q, old, new, cfg, judge_p):
         rec["new"]["answer"] = b["answers"][c["typical"]["new"]]
         rec["noise"] = c["noise"]
     else:
+        judged = []
+
+        def fact_judge(answer, fact):
+            j = judge_mod.states(judge_p, fact, answer)
+            judged.append({"fact": fact, **j.to_dict()})
+            return j.same if j.ok else None
+
         c = compare(q, a["answer"], b["answer"], float(opts["similarity"]),
                     old_security=a["security"], new_security=b["security"],
-                    region=opts.get("region", "IN"))
+                    region=opts.get("region", "IN"), fact_judge=fact_judge if judge_p else None)
+        if judged:
+            rec["judge_facts"] = judged
+            for j in judged:
+                if not j["ok"]:
+                    c["reasons"].append({"kind": "judge", "severity": "note", "text": j["problem"]})
     for f, d in inp:
         c["reasons"].append({"kind": "input", "severity": "note",
                              "text": f"Question {d['where']}: {f.title} (sent with fencing)"})

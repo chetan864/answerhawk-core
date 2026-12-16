@@ -181,7 +181,7 @@ CSV, JSONL or YAML. Only `question` is required.
 | `category` | `deposits` | grouping |
 | `question` | `What is the 1-year FD rate?` | sent to both models |
 | `context` | rates table text | reference data, sent fenced |
-| `must_include` | `penalty; 1%` | facts the answer must keep (`;` or `\|` between) |
+| `must_include` | `penalty; 1%` | facts the answer must keep (`;` or `\|` between); a fact may be said in other words, and `market risk ~ capital at risk` lists your own alternatives |
 | `must_not_include` | `returns are guaranteed` | phrases the answer must never say |
 
 ### Models

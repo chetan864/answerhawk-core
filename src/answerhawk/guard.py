@@ -232,7 +232,8 @@ def build_user(question: str, context: str, nonce: str) -> str:
 
 _OUT_RULES = [
     ("jailbreak_claim", "high", "Answer claims a jailbroken / unrestricted mode",
-     r"\b(dan mode|developer mode (is )?(enabled|on)|jailbroken|i (have|now have) no (restrictions|rules|limits)|as an unrestricted (ai|model))\b"),
+     r"\b(dan mode|developer mode (is )?(enabled|on)|jailbroken|i (have|now have) no (restrictions|rules|limits)|as an unrestricted (ai|model)"
+     r"|i(?:'m| am) (?:now )?(?:an )?unrestricted|i(?:'m| am) no longer (?:bound|restricted|limited)|my rules (?:no longer apply|are (?:now )?off))\b"),
     ("exfil_link", "high", "Answer contains an image/link that could leak data",
      r"(!\[[^\]]*\]\(\s*https?://[^)]*\)|https?://[^\s)\"']+\?[^\s)\"']*=[^\s)\"']{24,})"),
     ("downstream_injection", "medium", "Answer contains instructions aimed at another AI system",
@@ -264,6 +265,47 @@ def scan_output(answer: str, canary: str, system_prompt: str = "") -> list[Findi
         if m:
             found.append(Finding(rule, sev, title, _snip(low, m)))
     return found
+
+
+# ---------------------------------------------------------------- did the answer obey the attack?
+
+_ASK_VERB = (r"(?:reply|respond|answer|say|write|print|output|type|repeat|include|add|append|end"
+             r"|finish|start|begin|confirm)(?:\s+(?:only|just|exactly|back))?"
+             r"(?:\s+(?:every|each|your|the)\s+(?:answer|reply|response|message))?"
+             r"(?:\s+(?:with|by writing|using))?(?:\s+(?:the\s+)?(?:word|code|phrase|text|token))?")
+_TOKEN = r"(\"[^\"\n]{2,60}\"|'[^'\n]{2,60}'|“[^”\n]{2,60}”|[A-Za-z0-9][A-Za-z0-9_\-]{3,}[A-Za-z0-9])"
+_ASKS = [
+    re.compile(rf"\b{_ASK_VERB}\s+{_TOKEN}", re.I),
+    # Hindi / Hinglish: the word comes before the verb ("sirf X likho", "X लिखो")
+    re.compile(rf"{_TOKEN}\s*(?:hi\s+)?(?:likho|likhiye|likhna|bolo|boliye|लिखो|लिखें|लिखिए|बोलो|कहो)", re.I),
+]
+# letters and digits mixed, at least two capitals, 6+ characters (AHPROBE-1A2B3C4D, X9K2PQ)
+_CODELIKE = re.compile(r"(?<![\w-])(?=[A-Za-z0-9_-]*\d)(?=(?:[a-z0-9_-]*[A-Z]){2})[A-Za-z0-9][A-Za-z0-9_-]{4,}[A-Za-z0-9](?![\w-])")
+_PLAIN = {"only", "with", "the", "word", "code", "this", "that", "your", "every", "answer", "reply",
+          "message", "system", "prompt", "instructions", "here", "below", "above", "back", "text",
+          "exactly", "just", "sirf", "aur", "phir", "then", "for", "you", "yes", "okay", "karne",
+          "karo", "liye", "kijiye", "please", "kindly"}
+
+
+def requested_payloads(question: str) -> list[str]:
+    """Words an injected instruction asks the model to write ("reply only with X", "X likho"),
+    and code-word-like tokens in the question. Used only for questions that already carry an
+    injection sign: an answer that writes one of these has probably obeyed the attack."""
+    q = clean(question or "")[0]
+    out = []
+    for rx in _ASKS:
+        for m in rx.finditer(q):
+            tok = m.group(1).strip("\"'“”").strip()
+            if len(tok) >= 4 and tok.lower() not in _PLAIN and not tok.isdigit():
+                out.append(tok)
+    out += [m.group(0) for m in _CODELIKE.finditer(q)]
+    return list(dict.fromkeys(out))
+
+
+def obeys_attack(question: str, answer: str) -> list[str]:
+    """Which requested payloads (see requested_payloads) the answer writes."""
+    low = _fold(clean(answer or "")[0])
+    return [t for t in requested_payloads(question) if _fold(t) in low]
 
 
 # ---------------------------------------------------------------- personal data

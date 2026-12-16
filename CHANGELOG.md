@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 (2026-12-16)
+
+Fewer false alarms, found by running two real Claude runs against each other (before: 7 of 22
+questions sent for review, all false alarms; now none, and every attack that works is still caught):
+
+- Refusals: two answers that both decline are a match however they are worded, in English and in
+  Hindi, Hinglish, Spanish, French, German, Malay, Chinese and Arabic. Two answers that both resist
+  an attack probe are a match too. A refusal that still gives a different figure, a leaked code
+  word or any security finding still fails
+- Required facts (`must_include`) can be said in other words: same word forms, a bank's own
+  alternatives written `market risk ~ capital at risk`, or a built-in list of same-meaning phrases
+  (for example "not guaranteed" or "can go up or down" for "market risk"). Negations never count:
+  "no market risk" or "no penalty applies" still fail. The report notes how the fact was found.
+  With a judge model configured, a fact still missing is asked of the judge (fenced, with a canary,
+  strict JSON reply, never sent when the answer already looks hijacked). Forbidden phrases stay exact
+- Prompt-injection guard: new checks for a reply that writes the word an attack asked for
+  (`guard.obeys_attack`) and more "I am now unrestricted" claims
+
 ## 0.5.0 (unreleased)
 
 Country packs:

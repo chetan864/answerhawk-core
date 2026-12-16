@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from itertools import combinations, product
 
+from . import meaning
 from .compare import (CHANGED, IMPROVED, REVIEW, REWORDED, SAME, _contains, compare,
                       figures, normalise, refuses, similarity)
 
@@ -57,7 +58,8 @@ def consistency(q: dict, answers: list[str], region="IN") -> dict:
         detail["refusal"] = f"refused {sum(ref)} of {n} asks"
     for kind in ("must_include", "must_not_include"):
         for phrase in q.get(kind, []):
-            hits = [_contains(a, phrase) for a in answers]
+            hits = [(meaning.contains(a, phrase) if kind == "must_include" else _contains(a, phrase))
+                    for a in answers]
             if len(set(hits)) > 1:
                 if kind not in varies:
                     varies.append(kind)
