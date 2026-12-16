@@ -216,6 +216,17 @@ question relies on all of them. Each changed answer then says why: the model, a 
 neither (the model is not repeatable). Only hashes and your labels are kept, never the documents.
 See `examples/source-tracking/`.
 
+Read it like an ETL pipeline: the sources are the input tables, the model is the transformation,
+and the checked answer is the target. AnswerHawk compares the old and new targets and traces any
+difference back to its sources.
+
+![Source tracking read like an ETL pipeline: source, transformation, target](https://chetan864.github.io/answerhawk/img/source-tracking-etl-view.png)
+
+Where to see it in the output: the 📄 source lines at the top, then a `Cause:` line under each
+changed answer. `report.html` and `result.json` in `answerhawk-report/` show the same.
+
+![Where to see source tracking in AnswerHawk 0.7.0 output, with five numbered marks](https://chetan864.github.io/answerhawk/img/source-tracking-output.png)
+
 See `examples/` for an Ollama-vs-vLLM file, a `command` model wrapper and a CI job.
 
 ## Running checks every day
