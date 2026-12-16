@@ -114,6 +114,13 @@ def print_plan(pl: dict) -> None:
           f"{pl['pii_questions']} contain personal data.")
     if pl["approvals"] is not None:
         print(f"{pl['approvals']} approved change(s) on file.")
+    for side, src in (pl.get("sources") or {}).items():
+        if src is None:
+            print(f"📄 {side} side: sources not recorded (name them with sources: on that side)")
+        elif isinstance(src, str):
+            print(f"📄 {side} side: sources {src}")
+        else:
+            print(f"📄 {side} side: " + ", ".join(f"{n} {v}" for n, v in src.items()))
     for w in pl["warnings"]:
         print(f"🔓 {w}")
     print("\nFirst questions (personal data masked):")

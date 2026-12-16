@@ -9,6 +9,7 @@ import sys
 import time
 
 from . import __version__, approvals as approvals_mod, guard, judge as judge_mod, pii, plugins
+from . import sources as sources_mod
 from .compare import (APPROVED, BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED,
                       SAME, compare)
 from .noise import assess, consistency
@@ -45,11 +46,68 @@ def _verdict(counts: dict) -> str:
 
 
 class _Side:
-    def __init__(self, name, provider, cfg):
+    def __init__(self, name, provider, cfg, run_fp=None):
         self.name, self.p = name, provider
         self.canary = guard.new_canary()
         rp = cfg["options"]["redact_pii"]
         self.redact = (not provider.local) if rp == "auto" else bool(rp)
+        self.sources, self.per_q = _side_sources(name, provider, cfg, run_fp)
+        self.run_fp = run_fp  # the documents as they are today (what golden sign-offs are compared with)
+
+
+def _side_sources(name, p, cfg, run_fp):
+    """The source fingerprint one side's answers are based on.
+    Set on the side in parity.yml > recorded in a replayed result.json > the run's own sources
+    (live models answer now, from today's documents). Recorded answers with no record: unknown."""
+    explicit = (cfg.get("side_sources") or {}).get(name)
+    if explicit is not None:
+        return sources_mod.fingerprint(explicit), None
+    rec = getattr(p, "recorded", None)
+    if rec is not None:
+        return rec.get("sources"), rec.get("per_question")
+    return run_fp, None
+
+
+def _q_sources(side, q):
+    if side is None:
+        return None
+    if side.per_q and q["id"] in side.per_q:
+        return side.per_q[q["id"]]
+    return sources_mod.for_question(side.sources, q.get("sources"), q.get("context", ""))
+
+
+def _tracking(old, new) -> bool:
+    return any(s is not None and (s.sources is not None or s.per_q or s.run_fp is not None)
+               for s in (old, new))
+
+
+def _attach_sources(rec, q, old, new, sa, sb):
+    sc = {"new": sb}
+    if old is not None:
+        sc["old"] = sa
+        ia, ib = old.p.identity, new.p.identity
+        mc = None if ia is None or ib is None else ia != ib
+        cz, ch = sources_mod.cause(mc, sa, sb)
+        sc.update(cause=cz, changed=ch, model_changed=mc)
+        if rec["status"] in (CHANGED, REVIEW, IMPROVED):
+            missing = ""
+            if cz == "unknown":
+                gone = [s for s, v, i in (("old", sa, ia), ("new", sb, ib)) if v is None or i is None]
+                missing = (f"The {' and '.join(gone)} side has no record of its model or sources. Name the "
+                           "model (model:) and its sources (sources:) on that side, or replay a result.json "
+                           "from AnswerHawk 0.7 or later.")
+            rec["reasons"].append({"kind": "cause", "severity": "note",
+                                   "text": sources_mod.explain(cz, ch, missing)})
+        elif ch and rec["status"] in (SAME, REWORDED):
+            rec["reasons"].append({"kind": "source", "severity": "note", "text":
+                                   "A source changed but the answer did not: " +
+                                   ", ".join(f"{c['name']} ({c['was']} → {c['now']})" for c in ch) +
+                                   ". Check that the answer still matches the new version."})
+    unknown = sources_mod.unknown_names(new.sources, q.get("sources"))
+    if unknown:
+        rec["reasons"].append({"kind": "source", "severity": "note",
+                               "text": "The question names a source that is not declared: " + ", ".join(unknown)})
+    rec["source_check"] = sc
 
 
 def _ask(side: _Side, q: dict, system_prompt: str, region="IN") -> dict:
@@ -100,13 +158,16 @@ def _side_rec(r: dict, n: int) -> dict:
     return rec
 
 
-def _golden(rec: dict, entry, b: dict, opts: dict, has_old: bool) -> None:
+def _golden(rec: dict, entry, b: dict, opts: dict, has_old: bool, sources=None) -> None:
     golden_mod = plugins.require("golden")
+    extra = {"sources": sources} if sources is not None else {}
     g = golden_mod.check(entry, b["answers"], b["security_per_ask"], opts["golden_similarity"],
-                         region=opts.get("region", "IN"))
+                         region=opts.get("region", "IN"), **extra)
     rec["golden"] = {k: g[k] for k in ("id", "status", "state", "approved_answer", "approved_by",
                                          "approved_at")}
     rec["golden"]["reasons"] = g["reasons"]
+    if g.get("source_changes"):
+        rec["golden"]["source_changes"] = g["source_changes"]
     gr = [dict(r, kind="golden:" + r["kind"].split(":")[-1],
                text="Against the approved answer: " + r["text"]) for r in g["reasons"]]
     if has_old:
@@ -116,7 +177,17 @@ def _golden(rec: dict, entry, b: dict, opts: dict, has_old: bool) -> None:
         rec.update(status=g["status"], reasons=gr)
 
 
-def _one(q, old, new, cfg, judge_p):
+def _one(q, old, new, cfg, judge_p, track=False):
+    sa = _q_sources(old, q) if track else None
+    sb = _q_sources(new, q) if track else None
+    today = sources_mod.for_question(new.run_fp, q.get("sources"), q.get("context", "")) if track else None
+    rec = _check(q, old, new, cfg, judge_p, today)
+    if track and rec["status"] not in (BLOCKED, ERROR):
+        _attach_sources(rec, q, old, new, sa, sb)
+    return rec
+
+
+def _check(q, old, new, cfg, judge_p, sb=None):
     opts = cfg["options"]
     n = opts["repeat"]
     gentry = None
@@ -153,7 +224,7 @@ def _one(q, old, new, cfg, judge_p):
             rec.update(status=ERROR, reasons=[{"kind": "golden", "severity": "hard",
                        "text": "No approved answer for this question in the golden file"}])
         else:
-            _golden(rec, gentry, b, opts, has_old=False)
+            _golden(rec, gentry, b, opts, has_old=False, sources=sb)
         if n > 1:
             rec["noise"] = {"new": consistency(q, b["answers"], opts.get("region", "IN"))}
         for f, d in inp:
@@ -205,7 +276,14 @@ def _one(q, old, new, cfg, judge_p):
         else:
             rec["reasons"].append({"kind": "judge", "severity": "note", "text": j.problem})
     if gentry is not None:
-        _golden(rec, gentry, b, opts, has_old=True)
+        _golden(rec, gentry, b, opts, has_old=True, sources=sb)
+    return rec
+
+
+def _model_rec(side) -> dict:
+    rec = {"model": side.p.label, "local": side.p.local, "pii_masking": side.redact}
+    if side.p.identity is not None:
+        rec["model_id"] = side.p.identity
     return rec
 
 
@@ -233,8 +311,9 @@ def speed(results: list[dict]) -> dict:
 def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> dict:
     """What a run would do, without calling any model (for --dry-run)."""
     opts = cfg["options"]
-    old = _Side("old", make(cfg["old"], opts), cfg) if cfg.get("old") else None
-    new = _Side("new", make(cfg["new"], opts), cfg)
+    run_fp = sources_mod.fingerprint(cfg.get("sources"))
+    old = _Side("old", make(cfg["old"], opts), cfg, run_fp) if cfg.get("old") else None
+    new = _Side("new", make(cfg["new"], opts), cfg, run_fp)
     judge_p = make(cfg["judge"], opts) if cfg.get("judge") and old else None
     qs = cfg["questions"]
     if only:
@@ -254,6 +333,9 @@ def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> 
         "region": opts["region"], "region_chosen": opts.get("region_source", "set"),
         "injection": opts["injection"], "injection_questions": inj, "pii_questions": pii_n,
         "approvals": len(cfg["approvals"]) if cfg.get("approvals") is not None else None,
+        "sources": {s.name: {n: sources_mod.short(f) for n, f in (s.sources or {}).items()}
+                    if s.sources is not None else ("per question, from the recorded run" if s.per_q else None)
+                    for s in sides} if _tracking(old, new) else None,
         "warnings": [w for p in (old.p if old else None, new.p, judge_p) if p is not None
                      for w in getattr(p, "warnings", ())],
         "sample": [{"id": q["id"], "category": q["category"], "question": guard.mask_pii(q["question"])[0]}
@@ -263,9 +345,11 @@ def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> 
 
 def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, progress=True) -> dict:
     opts = cfg["options"]
-    old = _Side("old", make(cfg["old"], opts), cfg) if cfg.get("old") else None
-    new = _Side("new", make(cfg["new"], opts), cfg)
+    run_fp = sources_mod.fingerprint(cfg.get("sources"))
+    old = _Side("old", make(cfg["old"], opts), cfg, run_fp) if cfg.get("old") else None
+    new = _Side("new", make(cfg["new"], opts), cfg, run_fp)
     judge_p = make(cfg["judge"], opts) if cfg.get("judge") and old else None
+    track = _tracking(old, new)
     for p in (old.p if old else None, new.p, judge_p):
         if p is not None and hasattr(p, "check"):
             p.check()
@@ -278,7 +362,7 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
     results: list[dict] = [None] * len(qs)
     workers = max(1, int(opts.get("workers", 1)))
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = {ex.submit(_one, q, old, new, cfg, judge_p): i for i, q in enumerate(qs)}
+        futs = {ex.submit(_one, q, old, new, cfg, judge_p, track): i for i, q in enumerate(qs)}
         done = 0
         for fut in cf.as_completed(futs):
             i = futs[fut]
@@ -303,8 +387,8 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
         "tool": "AnswerHawk", "version": __version__, "name": cfg["name"],
         "started": started.isoformat(timespec="seconds"),
         "finished": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "old": {"model": old.p.label, "local": old.p.local, "pii_masking": old.redact} if old else None,
-        "new": {"model": new.p.label, "local": new.p.local, "pii_masking": new.redact},
+        "old": _model_rec(old) if old else None,
+        "new": _model_rec(new),
         "judge": judge_p.label if judge_p else None,
         "options": {k: opts[k] for k in ("similarity", "injection", "redact_pii", "allow_remote",
                                          "temperature", "repeat", "region")},
@@ -319,6 +403,17 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
         "warnings": [w for p in (old.p if old else None, new.p, judge_p) if p is not None
                      for w in getattr(p, "warnings", ())],
     }
+    if track:
+        causes: dict = {}
+        for r in results:
+            c = (r.get("source_check") or {}).get("cause")
+            if c and r["status"] not in (SAME, REWORDED, ERROR, BLOCKED):
+                causes[c] = causes.get(c, 0) + 1
+        out["sources"] = {"old": old.sources if old else None, "new": new.sources, "causes": causes,
+                          "sentence": sources_mod.sentence(causes) if old else "",
+                          "source_unchanged_answers": sum(
+                              1 for r in results if any(x["kind"] == "source" and "did not" in x["text"]
+                                                        for x in r.get("reasons", [])))}
     if cfg.get("approvals") is not None:
         out["approvals"] = {"file": os.path.basename(cfg.get("approvals_path") or ""),
                             "entries": len(cfg["approvals"]), "used": counts.get(APPROVED, 0)}

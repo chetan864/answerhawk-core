@@ -92,6 +92,7 @@ def load_questions(path: str) -> list[dict]:
             "context": str(r.get("context") or "").strip(),
             "must_include": _split(r.get("must_include")),
             "must_not_include": _split(r.get("must_not_include")),
+            "sources": _split(r.get("sources")),
         })
     if not out:
         raise ConfigError(f"{path}: no questions found (need a 'question' column)")
@@ -172,8 +173,18 @@ def load(path: str, overrides: dict | None = None) -> dict:
             approvals = approvals_mod.load(apath)
         except approvals_mod.ApprovalError as e:
             raise ConfigError(str(e))
+    from . import sources as sources_mod
+    srcs = sources_mod.load(cfg.get("sources"), base)
+    if srcs is None and golden:
+        srcs = golden.get("sources")
+    side_srcs = {}
+    for side in ("old", "new"):
+        sc = cfg.get(side)
+        if isinstance(sc, dict) and sc.get("sources") is not None:
+            side_srcs[side] = sources_mod.load(sc.get("sources"), base, f"{side}.sources")
     return {
         "name": str(cfg.get("name") or os.path.splitext(os.path.basename(path))[0]),
+        "sources": srcs, "side_sources": side_srcs,
         "system_prompt": str(cfg.get("system_prompt") or ""),
         "old": cfg.get("old"), "new": cfg["new"], "judge": cfg.get("judge"),
         "questions_path": qpath,

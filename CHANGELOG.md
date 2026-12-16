@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 (2026-12-16)
+
+Source tracking: when an answer changes, AnswerHawk now says whether the model changed it, a
+source changed it (a new rate sheet, an updated FAQ, different passages), or neither.
+
+- `sources:` in parity.yml (top level, or per `old`/`new` side): files, folders or version labels.
+  Only SHA-256 hashes, sizes and your labels are recorded, never the documents, and nothing is
+  sent to a model. Works offline
+- A `sources` column lets a question name the sources it relies on; a question's `context` is
+  tracked as the source `context`
+- Each changed answer gets a cause: model, source, both, neither (model not repeatable) or
+  unknown, shown on screen, in report.html and in result.json (`source_check`, `sources`)
+- The model is identified by name plus `model_version` (optional) or, for Ollama, the model's
+  digest
+- Replaying a 0.7 result.json brings back the sources and model it recorded
+- Files without `sources:` work exactly as before
+
 ## 0.6.0 (2026-12-16)
 
 Fewer false alarms, found by running two real Claude runs against each other (before: 7 of 22

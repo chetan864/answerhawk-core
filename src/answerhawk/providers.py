@@ -66,6 +66,9 @@ class Provider:
     def __init__(self, cfg: dict, options: dict):
         self.cfg = cfg
         self.model = str(cfg.get("model", ""))
+        mv = cfg.get("model_version")
+        self.model_version = " ".join(str(mv).split())[:200] if mv not in (None, "") else ""
+        self.digest = ""
         self.temperature = float(cfg.get("temperature", options.get("temperature", 0)))
         self.timeout = float(cfg.get("timeout", options.get("timeout", 120)))
         self.retries = int(options.get("retries", 1))
@@ -73,6 +76,13 @@ class Provider:
     @property
     def label(self) -> str:
         return f"{self.kind}:{self.model}" if self.model else self.kind
+
+    @property
+    def identity(self) -> str | None:
+        """What says "this exact model": its name plus any version or digest known.
+        None when it is not known (for example recorded answers with no model named)."""
+        v = self.model_version or self.digest
+        return f"{self.label}@{v}" if v else self.label
 
     def answer(self, qid: str, system: str, user: str) -> str:  # pragma: no cover
         raise NotImplementedError
@@ -145,6 +155,10 @@ class Ollama(_HTTP):
             raise ProviderError(f"{self.label}: no Ollama server at {self.url}. Start it with: ollama serve")
         names = {m.get("name") for m in tags.get("models", [])} | {m.get("model") for m in tags.get("models", [])}
         want = self.model if ":" in self.model else self.model + ":latest"
+        for m in tags.get("models", []):
+            if isinstance(m, dict) and (m.get("name") in (self.model, want) or m.get("model") in (self.model, want)):
+                # the digest changes when `ollama pull` brings a new build under the same name
+                self.digest = str(m.get("digest") or "")[:24]
         if self.model not in names and want not in names:
             raise ProviderError(f"{self.label}: model {self.model!r} is not on this Ollama server. "
                                 f"Get it with: ollama pull {self.model}")
@@ -225,8 +239,18 @@ class Replay(Provider):
             raise ProviderError(f"replay: file not found: {path!r}")
         self.side = cfg.get("side", "new")
         self.answers = _load_answers(path, self.side)
+        self.named = bool(self.model)
+        self.recorded = _load_record(path, self.side)
         self.model = self.model or os.path.basename(path)
         self.local = True
+
+    @property
+    def identity(self) -> str | None:
+        if self.model_version:
+            return f"{self.label}@{self.model_version}"
+        if self.recorded.get("model_id"):
+            return self.recorded["model_id"]
+        return self.label if self.named else None
 
     def answer(self, qid, system, user):
         if qid not in self.answers:
@@ -248,6 +272,33 @@ def _load_answers(path: str, side: str) -> dict:
                     out[str(r["id"])] = r["answer"]
             return out
         return {str(r["id"]).strip(): r.get("answer", "") for r in csv.DictReader(f)}
+
+
+def _load_record(path: str, side: str) -> dict:
+    """What an earlier AnswerHawk result.json recorded about one side: the model and, per
+    question, the sources its answers were based on (empty for any other answers file)."""
+    if not path.endswith(".json"):
+        return {}
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    meta = data.get(side) if isinstance(data.get(side), dict) else {}
+    out = {"model_id": meta.get("model_id") or ""}
+    src = data.get("sources") if isinstance(data.get("sources"), dict) else {}
+    if isinstance(src.get(side), dict):
+        out["sources"] = src[side]
+    per = {}
+    for q in data.get("questions", []) or []:
+        sc = (q or {}).get("source_check") or {}
+        if isinstance(sc.get(side), dict):
+            per[str(q.get("id"))] = sc[side]
+    if per:
+        out["per_question"] = per
+    return out
 
 
 REGISTRY = {"ollama": Ollama, "openai": OpenAICompatible, "command": Command, "replay": Replay}

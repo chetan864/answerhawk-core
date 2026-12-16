@@ -12,6 +12,7 @@ import json
 import os
 
 from . import __version__, manifest, regions
+from . import sources as sources_mod
 from .compare import word_diff
 from .engine import ORDER
 from .guard import mask_pii
@@ -64,6 +65,8 @@ def text_summary(res: dict, show_all: bool = False) -> str:
     if g:
         signed = g["states"].get("approved", 0)
         out.append(f"  golden  {g['name']} ({g['entries']} entries, {signed} signed off)")
+    for line in source_lines(res):
+        out.append("  " + line)
     out.append("")
     c = res["counts"]
     parts = [f"{QICON[s]} {c[s]} {LABEL[s]}" for s in reversed(ORDER) if c.get(s)]
@@ -91,7 +94,8 @@ def text_summary(res: dict, show_all: bool = False) -> str:
             continue
         out.append(f"{QICON[q['status']]} {q['id']}  {q['status']}  {_short(q['question'], 70)}")
         for r in q["reasons"]:
-            if r["severity"] in ("hard", "soft", "better") or q["status"] in ("BLOCKED", "ERROR"):
+            if r["severity"] in ("hard", "soft", "better") or q["status"] in ("BLOCKED", "ERROR") \
+                    or r["kind"] == "cause":
                 out.append(f"      • {r['text']}")
         if q["status"] in ("CHANGED", "REVIEW") and (q.get("new") or {}).get("answer") is not None:
             if (q.get("old") or {}).get("answer") is not None:
@@ -126,6 +130,54 @@ details summary{cursor:pointer;color:#3956b6;font-size:13px;margin-top:6px}
 """
 
 
+def source_lines(res: dict) -> list[str]:
+    """'📄 rate_sheet: Rates Dec 2026 (0774a850) → Rates Jan 2027 (b5793c61), changed'."""
+    src = res.get("sources")
+    if not src:
+        return []
+    old, new = src.get("old"), src.get("new")
+    lines = []
+    for n in sorted(set(old or {}) | set(new or {})):
+        a, b = (old or {}).get(n), (new or {}).get(n)
+        if res.get("old"):
+            if old is None:
+                lines.append(f"📄 {n}: old side not recorded, new {sources_mod.short(b)}")
+            elif (a or {}).get("sha256") == (b or {}).get("sha256"):
+                lines.append(f"📄 {n}: {sources_mod.short(b)}, same on both sides")
+            else:
+                lines.append(f"📄 {n}: {sources_mod.short(a)} → {sources_mod.short(b)}, changed")
+        else:
+            lines.append(f"📄 {n}: {sources_mod.short(b)}")
+    if new is None and old is None:
+        lines.append("📄 Sources: per question, from the recorded runs")
+    if src.get("sentence"):
+        lines.append("📄 " + src["sentence"])
+    return lines
+
+
+def _sources_html(res: dict) -> str:
+    src = res.get("sources")
+    if not src:
+        return ""
+    old, new = src.get("old") or {}, src.get("new") or {}
+    two = bool(res.get("old"))
+    rows = ""
+    for n in sorted(set(old) | set(new)):
+        a, b = old.get(n), new.get(n)
+        same = (a or {}).get("sha256") == (b or {}).get("sha256")
+        cells = (f"<td>{_e(sources_mod.short(a))}</td>" if two else "") + f"<td>{_e(sources_mod.short(b))}</td>"
+        state = ("same" if same else "<b>changed</b>") if two else ""
+        rows += f"<tr><td>{_e(n)}</td>{cells}" + (f"<td>{state}</td>" if two else "") + "</tr>"
+    head = "<tr><th>Source</th>" + ("<th>old side</th><th>new side</th><th></th>" if two else "<th>version</th>") + "</tr>"
+    sent = f"<p>{_e(src.get('sentence'))}</p>" if src.get("sentence") else ""
+    return (f'<h2 style="font-size:17px;margin-top:20px">Sources</h2>{sent}'
+            '<table style="border-collapse:collapse;background:#fff" border="1" cellpadding="6">'
+            f"{head}{rows}</table>"
+            '<p class="muted">Each answer is tied to the version (SHA-256) of the documents it was based on, '
+            "so a changed answer can be traced to a model change or a source change. Only hashes and "
+            "labels are recorded, never the documents.</p>")
+
+
 def _e(x):
     return html.escape(str(x if x is not None else ""), quote=True)
 
@@ -151,7 +203,8 @@ def _q_html(q):
         h.append(f'<div class="muted">wording similarity {q["similarity"]:.2f}</div>')
     if q.get("reasons"):
         h.append('<ul class="r">' + "".join(
-            f'<li class="{_e(r["severity"])}">{_e(r["text"])}</li>' for r in q["reasons"]) + "</ul>")
+            f'<li class="{_e(r["severity"])}">{"📄 " if r["kind"] in ("cause", "source") else ""}{_e(r["text"])}</li>'
+            for r in q["reasons"]) + "</ul>")
     sec = [("question", f) for f in q.get("input_security", [])]
     for side in ("old", "new"):
         sec += [(f"{side} answer", f) for f in (q.get(side) or {}).get("security", [])]
@@ -266,6 +319,7 @@ def to_html(res: dict) -> str:
 {('Each question asked ' + str(res['noise']['repeat']) + ' times per model to measure its own variation.') if res.get('noise') else ''}
 {('Approved changes used: ' + str(res['approvals']['used']) + ' (from ' + _e(res['approvals']['file']) + ').') if res.get('approvals') else ''}
 {('Golden answer set: ' + _e(res['golden']['name']) + ', ' + str(res['golden']['states'].get('approved', 0)) + ' of ' + str(res['golden']['entries']) + ' entries signed off.') if res.get('golden') else ''}</p>
+{_sources_html(res)}
 {_speed_html(res.get("speed"))}
 {''.join(_q_html(q) for q in qs)}
 <p class="muted">Files in this folder are listed with their SHA-256 in manifest.json. Check them with

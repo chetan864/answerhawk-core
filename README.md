@@ -183,6 +183,7 @@ CSV, JSONL or YAML. Only `question` is required.
 | `context` | rates table text | reference data, sent fenced |
 | `must_include` | `penalty; 1%` | facts the answer must keep (`;` or `\|` between); a fact may be said in other words, and `market risk ~ capital at risk` lists your own alternatives |
 | `must_not_include` | `returns are guaranteed` | phrases the answer must never say |
+| `sources` | `rate_sheet;faq` | the sources this answer relies on (see below) |
 
 ### Models
 
@@ -195,6 +196,25 @@ CSV, JSONL or YAML. Only `question` is required.
 
 Capture the production model once with `replay`, then test every new candidate against it offline.
 Keys go in environment variables: `api_key: ${NEW_MODEL_KEY}`.
+
+### Sources: did the model change the answer, or did the facts?
+
+```yaml
+sources:                                   # what both sides answer from
+  rate_sheet: docs/rate_sheet.pdf          # a file: its SHA-256 is recorded
+  faq: {file: docs/faq/, version: "FAQ v7"}  # a folder, plus a label
+  policy: {version: "2026-11 board pack"}  # a label only
+```
+
+When the two sides answered from different versions (say, answers recorded in December against
+today's), give a side its own full list instead: `old: {provider: replay, file: dec.jsonl,
+model: prod-model, sources: {rate_sheet: docs/rate_sheet_dec.pdf, faq: docs/faq/}}`. Replaying a
+0.7 `result.json` brings back the sources it recorded.
+
+Add a `sources` column (`rate_sheet;faq`) so each question names what it relies on; without it a
+question relies on all of them. Each changed answer then says why: the model, a source, both, or
+neither (the model is not repeatable). Only hashes and your labels are kept, never the documents.
+See `examples/source-tracking/`.
 
 See `examples/` for an Ollama-vs-vLLM file, a `command` model wrapper and a CI job.
 

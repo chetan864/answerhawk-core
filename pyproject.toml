@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "answerhawk"
-version = "0.6.0"
+version = "0.7.0"
 description = "Switching AI models? Prove the new one gives the same answers: compare old vs new on your own questions, offline, with prompt-injection protection built in."
 readme = "README.md"
 license = "MIT"
