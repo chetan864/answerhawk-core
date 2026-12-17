@@ -22,7 +22,7 @@ from . import __version__, manifest
 from .config import ConfigError, load
 from .engine import EXIT, run
 from .providers import ProviderError
-from .report import _private_write, private_dir, redact, speed_line, write
+from .report import private_dir, private_write, redact, speed_line, write
 
 WORST = ["SETUP ERROR", "DRIFT", "INCOMPLETE", "REVIEW", "MATCH"]
 CODE = dict(EXIT, **{"SETUP ERROR": 4})
@@ -97,8 +97,8 @@ def run_all(paths: list[str], out_dir: str, overrides: dict | None = None, mask:
                "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "verdict": worst, "exit_code": CODE[worst] if rows else 4,
                "checks": rows, "skipped": skipped}
-    _private_write(os.path.join(out_dir, "summary.json"), json.dumps(summary, indent=2, ensure_ascii=False))
-    _private_write(os.path.join(out_dir, "summary.html"), to_html(summary))
+    private_write(os.path.join(out_dir, "summary.json"), json.dumps(summary, indent=2, ensure_ascii=False))
+    private_write(os.path.join(out_dir, "summary.html"), to_html(summary))
     summary["manifest_sha256"] = manifest.write(out_dir, __version__)
     return summary
 

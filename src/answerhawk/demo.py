@@ -104,3 +104,9 @@ def write_demo(path: str) -> str:
     with open(cfg, "w", encoding="utf-8") as f:
         f.write(CONFIG.format(system=SYSTEM_PROMPT))
     return cfg
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "QUESTIONS", "OLD", "NEW", "SYSTEM_PROMPT", "DemoModel", "CONFIG", "write_demo",
+]

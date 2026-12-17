@@ -3,7 +3,7 @@
 The free core is the parity check: compare, the noise baseline, the input and output guards,
 the reports. AnswerHawk Pro (a separate package, `answerhawk_pro`) adds golden answer sets
 with sign-off, the live gateway with its tamper-evident audit log, enforce mode and the
-compliance report, each behind a licence key. Without Pro every free command works as before,
+compliance report and the dashboard, each behind a licence key. Without Pro every free command works as before,
 and a Pro command says plainly that it is part of Pro.
 """
 from __future__ import annotations
@@ -14,12 +14,13 @@ import importlib.util
 from .config import ConfigError
 
 CORE_API = 3
-PRO_COMMANDS = ("golden", "serve", "audit", "license")
+PRO_COMMANDS = ("golden", "serve", "audit", "dashboard", "ask", "chat", "license")
 WHAT = {
     "golden": "Golden answer sets with sign-off",
     "gateway": "The live gateway (answerhawk serve) and its audit log",
     "enforce": "Gateway enforce mode",
     "compliance_report": "The compliance report",
+    "dashboard": "The dashboard with its Ask box, and opt-in AI chat",
 }
 FREE_NOTE = "The free parity check (answerhawk compare, demo, init, scan) works without it."
 

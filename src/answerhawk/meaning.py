@@ -164,3 +164,9 @@ def includes(answer: str, phrase: str) -> Match | None:
 
 def contains(answer: str, phrase: str) -> bool:
     return includes(answer, phrase) is not None
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "ALT", "MEANINGS", "Match", "alternatives", "name", "includes", "contains",
+]

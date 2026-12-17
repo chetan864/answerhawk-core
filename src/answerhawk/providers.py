@@ -91,7 +91,8 @@ class Provider:
         """Fail fast, before any question is sent, when the model cannot be reached."""
 
 
-class _HTTP(Provider):
+class HTTPProvider(Provider):
+    """Base for models reached over HTTP (Ollama, OpenAI-compatible servers)."""
     default_url = ""
 
     def __init__(self, cfg, options):
@@ -142,7 +143,7 @@ class _HTTP(Provider):
         raise last
 
 
-class Ollama(_HTTP):
+class Ollama(HTTPProvider):
     kind = "ollama"
     default_url = "http://localhost:11434"
 
@@ -175,7 +176,7 @@ class Ollama(_HTTP):
             raise ProviderError(f"{self.label}: unexpected reply shape")
 
 
-class OpenAICompatible(_HTTP):
+class OpenAICompatible(HTTPProvider):
     kind = "openai"
     default_url = "http://localhost:8000/v1"
 
@@ -238,7 +239,7 @@ class Replay(Provider):
         if not path or not os.path.exists(path):
             raise ProviderError(f"replay: file not found: {path!r}")
         self.side = cfg.get("side", "new")
-        self.answers = _load_answers(path, self.side)
+        self.answers = load_answers(path, self.side)
         self.named = bool(self.model)
         self.recorded = _load_record(path, self.side)
         self.model = self.model or os.path.basename(path)
@@ -258,7 +259,8 @@ class Replay(Provider):
         return self.answers[qid]
 
 
-def _load_answers(path: str, side: str) -> dict:
+def load_answers(path: str, side: str) -> dict:
+    """Recorded answers for one side ('old' or 'new') from a .json result, .jsonl or .csv file."""
     with open(path, encoding="utf-8-sig") as f:
         if path.endswith(".json"):
             data = json.load(f)
@@ -272,6 +274,10 @@ def _load_answers(path: str, side: str) -> dict:
                     out[str(r["id"])] = r["answer"]
             return out
         return {str(r["id"]).strip(): r.get("answer", "") for r in csv.DictReader(f)}
+
+
+_HTTP = HTTPProvider      # old private names, kept so older AnswerHawk Pro keeps working
+_load_answers = load_answers
 
 
 def _load_record(path: str, side: str) -> dict:
@@ -312,3 +318,10 @@ def make(cfg: dict, options: dict) -> Provider:
     if kind not in REGISTRY:
         raise ProviderError(f"unknown provider {kind!r}; use one of: {', '.join(REGISTRY)}")
     return REGISTRY[kind](cfg, options)
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "ProviderError", "is_local_url", "is_loopback_url", "Provider", "HTTPProvider",
+    "Ollama", "OpenAICompatible", "Command", "Replay", "load_answers", "REGISTRY", "make",
+]

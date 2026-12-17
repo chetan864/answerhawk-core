@@ -412,17 +412,28 @@ def private_dir(path: str):
         pass
 
 
-def _private_write(path: str, text: str):
+def private_write(path: str, text: str):
+    """Write text to a file only its owner can read (mode 600)."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+_private_write = private_write      # old private name, kept so older AnswerHawk Pro keeps working
 
 
 def write(res: dict, out_dir: str, mask: bool = True) -> tuple[str, str]:
     private_dir(out_dir)
     data = redact(res) if mask else res
     hp, jp = os.path.join(out_dir, "report.html"), os.path.join(out_dir, "result.json")
-    _private_write(hp, to_html(data))
-    _private_write(jp, json.dumps(data, indent=2, ensure_ascii=False))
+    private_write(hp, to_html(data))
+    private_write(jp, json.dumps(data, indent=2, ensure_ascii=False))
     manifest.write(out_dir, __version__)
     return hp, jp
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "ICON", "QICON", "LABEL", "redact", "text_summary", "CSS", "source_lines", "speed_line",
+    "to_html", "private_dir", "private_write", "write",
+]

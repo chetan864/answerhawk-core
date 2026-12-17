@@ -77,7 +77,7 @@ def ask(provider, question: str, old: str, new: str) -> JudgeResult:
     start, end = guard.markers(nonce)
 
     def fence(label, text):
-        t = guard._defang(guard.clean(text)[0])
+        t = guard.defang(guard.clean(text)[0])
         return f"{label}:\n{start}\n{t}\n{end}"
 
     system = guard.harden_system(JUDGE_SYSTEM, canary, nonce)
@@ -97,7 +97,7 @@ def states(provider, fact: str, answer: str) -> JudgeResult:
     start, end = guard.markers(nonce)
 
     def fence(label, text):
-        t = guard._defang(guard.clean(text)[0])
+        t = guard.defang(guard.clean(text)[0])
         return f"{label}:\n{start}\n{t}\n{end}"
 
     if guard.scan_input(fact) or guard.scan_output(answer, ""):

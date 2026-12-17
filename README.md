@@ -287,10 +287,21 @@ separate, paid package for teams that need sign-off and live evidence:
 - **Compliance report**: one page of evidence from the audit log for a risk or compliance reviewer,
   with a map of that evidence to the region's regulator guidance (RBI, US model risk guidance and
   NIST, PRA, EU AI Act, MAS, CBUAE). The map is a reading aid with sources, not legal advice.
+- **Dashboard** (`answerhawk dashboard`): every check, the open answers and their causes,
+  approvals, the golden sign-off and the audit log on one offline page, with an Ask box that
+  answers from rules. Optional AI chat (`answerhawk chat`) with your own local model or API key,
+  sending only a short summary of the results, with prompt-injection checks both ways.
 
 When AnswerHawk Pro is installed, these commands appear in the same `answerhawk` command line.
 Each needs a licence key, checked offline (nothing is sent anywhere). Without Pro, a Pro command
 says so and every free command works as before.
+
+### For plug-in authors: the public API
+
+`answerhawk.api` lists what a plug-in such as AnswerHawk Pro may use: the core modules in
+`api.MODULES` and, in each, the names in its `__all__` (`api.names()` gives them all). Those names
+keep their meaning in every 0.x release. Anything else, above all a name that starts with an
+underscore, may change in any release.
 
 ## Status
 
@@ -300,8 +311,8 @@ models only; not yet run against a real model. The non-English attack questions 
 not been reviewed by native speakers.
 
 Not in the free core: golden sign-off, the gateway and audit log, enforce mode and the compliance
-report (AnswerHawk Pro). Not anywhere yet: routing or caching across models, cost tracking, a
-hosted dashboard, single sign-on.
+report, the dashboard and AI chat (AnswerHawk Pro). Not anywhere yet: routing or caching across
+models, cost tracking, a hosted dashboard, single sign-on.
 
 ## Licence
 

@@ -447,3 +447,9 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
                          "entries": len(golden["entries"]), "states": states,
                          "checked": sum(1 for r in results if r.get("golden"))}
     return out
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "VERDICT_TEXT", "VERDICT_TEXT_GOLDEN", "EXIT", "ORDER", "worst", "speed", "plan", "run",
+]

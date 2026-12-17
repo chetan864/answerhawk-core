@@ -238,12 +238,18 @@ def refuses(text: str) -> bool:
     return bool(_REFUSAL.search(t) or _REFUSAL_LOCAL.search(t))
 
 
-def _contains(answer: str, phrase: str) -> bool:
+def contains(answer: str, phrase: str) -> bool:
+    """Does the answer contain the phrase, ignoring case, spacing and punctuation?"""
     return normalise(phrase) in normalise(answer)
 
 
-def _fmt(xs) -> str:
+def format_set(xs) -> str:
+    """A set as sorted, comma-separated text, or 'none' when it is empty."""
     return ", ".join(sorted(xs)) if xs else "none"
+
+
+_contains = contains      # old private names, kept so older AnswerHawk Pro keeps working
+_fmt = format_set
 
 
 _BARE = re.compile(r"^-?\d+(?:\.\d+)?$")
@@ -331,11 +337,11 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
     if so != sn and not ((ro and not fo) or (rn and not fn)):
         dropped, added = so - sn, sn - so
         if dropped and added:
-            add("figures", "hard", f"Figures changed: old says {_fmt(dropped)}, new says {_fmt(added)}")
+            add("figures", "hard", f"Figures changed: old says {format_set(dropped)}, new says {format_set(added)}")
         elif dropped:
-            add("figures", "hard", f"New answer drops figure(s): {_fmt(dropped)}")
+            add("figures", "hard", f"New answer drops figure(s): {format_set(dropped)}")
         else:
-            add("figures", "hard", f"New answer adds figure(s): {_fmt(added)}")
+            add("figures", "hard", f"New answer adds figure(s): {format_set(added)}")
 
     # number style the region's customers would not expect
     if not (ro or rn):
@@ -367,7 +373,7 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
             if m is not None and m.how != "exact":
                 add("must_include", "note", f"{side} answer: " + m.note(phrase), shown)
     for phrase in q.get("must_not_include", []):
-        bo, bn = _contains(old, phrase), _contains(new, phrase)
+        bo, bn = contains(old, phrase), contains(new, phrase)
         if bn and not bo:
             add("must_not_include", "hard", f"New answer says a forbidden phrase: \"{phrase}\"", phrase)
         elif bo and not bn:
@@ -449,3 +455,12 @@ def word_diff(old: str, new: str) -> list[tuple[str, str]]:
             if j2 > j1:
                 out.append(("+", " ".join(b[j1:j2])))
     return out
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "SAME", "REWORDED", "IMPROVED", "REVIEW", "CHANGED", "BLOCKED", "ERROR",
+    "APPROVED", "OK_STATUSES", "figures", "normalise", "words", "similarity", "refuses",
+    "contains", "format_set", "same_figures", "style_notes", "is_attack", "compare",
+    "word_diff",
+]

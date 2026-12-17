@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+A public API for plug-ins, so AnswerHawk Pro no longer reaches into the core's private helpers.
+
+- New module `answerhawk.api`: the core modules a plug-in may use, and in each the names in its
+  `__all__`. Those names keep their meaning in every 0.x release; anything else, above all a
+  name that starts with an underscore, may change in any release
+- Eight helpers that AnswerHawk Pro used under private names are now public:
+  `compare.contains`, `compare.format_set`, `config.expand_env`, `config.split_list`,
+  `guard.defang`, `providers.HTTPProvider`, `providers.load_answers` and
+  `report.private_write`. The old underscore names still work, so AnswerHawk Pro 0.8.0 and
+  earlier keep working with this core
+- `answerhawk dashboard`, `answerhawk ask` and `answerhawk chat` are AnswerHawk Pro commands.
+  Without Pro they say so, like the other Pro commands
+- No change to checks, reports or the prompt-injection guards
+
 ## 0.7.1 (2026-12-16)
 
 Source to answer trail: the ETL view of a changed answer. For every changed answer, and every

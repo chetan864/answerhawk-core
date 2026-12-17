@@ -207,3 +207,11 @@ def sentence(causes: dict) -> str:
     """'Changed answers: 1 from the model, 2 from a source change.'"""
     parts = [f"{causes[c]} {CAUSE_LABEL[c]}" for c in CAUSES if causes.get(c)]
     return ("Changed answers: " + ", ".join(parts) + ".") if parts else "No answer changed."
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "NAME", "CONTEXT", "CAUSES", "MAX_FOLDER_FILES", "load", "fingerprint",
+    "label_fingerprint", "context_fp", "for_question", "unknown_names", "short", "diff",
+    "cause", "explain", "CAUSE_LABEL", "sentence",
+]

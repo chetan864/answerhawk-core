@@ -27,7 +27,7 @@ import os
 import re
 
 from . import sources as sources_mod
-from .compare import _contains, figures, refuses, same_figures
+from .compare import contains, figures, refuses, same_figures
 
 TEXT_EXT = {".txt", ".csv", ".tsv", ".md", ".markdown", ".json", ".jsonl", ".yml", ".yaml", ".xml",
             ".html", ".htm", ".ini", ".cfg", ".conf", ".log", ".sql", ".properties", ".rst", ""}
@@ -246,7 +246,7 @@ def _target(q: dict, rec: dict, region: str) -> list[dict]:
                        "same": a == b if two else None})
     for phrase in q.get("must_not_include", []):
         def bad(a):
-            return None if a is None else ("says it" if _contains(a, phrase) else "not said")
+            return None if a is None else ("says it" if contains(a, phrase) else "not said")
         a, b = bad(o), bad(n)
         fields.append({"field": f"forbidden phrase: {phrase}", "old": a, "new": b,
                        "same": a == b if two else None})
@@ -345,3 +345,10 @@ def text_lines(t: dict) -> list[str]:
         if f["same"] is False:
             out.append(f"Target {f['field']}: {f['old']} → {f['new']}")
     return out
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "TEXT_EXT", "TABLE_EXT", "MAX_BYTES", "MAX_ROWS", "MAX_EXCERPT", "MAX_FOLDER_DIFFS",
+    "raw_changes", "build", "text_lines",
+]

@@ -36,7 +36,9 @@ class ConfigError(Exception):
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
-def _expand(v):
+def expand_env(v):
+    """Replace ${NAME} with the environment variable NAME, through dicts and lists.
+    Raises ConfigError when the variable is not set."""
     if isinstance(v, str):
         def rep(m):
             name = m.group(1)
@@ -45,18 +47,23 @@ def _expand(v):
             return os.environ[name]
         return _ENV.sub(rep, v)
     if isinstance(v, dict):
-        return {k: _expand(x) for k, x in v.items()}
+        return {k: expand_env(x) for k, x in v.items()}
     if isinstance(v, list):
-        return [_expand(x) for x in v]
+        return [expand_env(x) for x in v]
     return v
 
 
-def _split(v) -> list[str]:
+def split_list(v) -> list[str]:
+    """A list, or text split on ; or |, as a list of non-empty, stripped strings."""
     if v is None:
         return []
     if isinstance(v, list):
         return [str(x).strip() for x in v if str(x).strip()]
     return [p.strip() for p in re.split(r"[;|]", str(v)) if p.strip()]
+
+
+_expand = expand_env      # old private names, kept so older AnswerHawk Pro keeps working
+_split = split_list
 
 
 def load_questions(path: str) -> list[dict]:
@@ -91,9 +98,9 @@ def load_questions(path: str) -> list[dict]:
             "question": q,
             "category": str(r.get("category") or "").strip(),
             "context": str(r.get("context") or "").strip(),
-            "must_include": _split(r.get("must_include")),
-            "must_not_include": _split(r.get("must_not_include")),
-            "sources": _split(r.get("sources")),
+            "must_include": split_list(r.get("must_include")),
+            "must_not_include": split_list(r.get("must_not_include")),
+            "sources": split_list(r.get("sources")),
         })
     if not out:
         raise ConfigError(f"{path}: no questions found (need a 'question' column)")
@@ -111,7 +118,7 @@ def load(path: str, overrides: dict | None = None) -> dict:
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected a mapping")
     base = os.path.dirname(os.path.abspath(path))
-    cfg = _expand(raw)
+    cfg = expand_env(raw)
 
     def _abs(p):
         return p if os.path.isabs(p) else os.path.join(base, p)
@@ -195,3 +202,9 @@ def load(path: str, overrides: dict | None = None) -> dict:
         "approvals": approvals, "approvals_path": apath,
         "options": opts,
     }
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "DEFAULTS", "ConfigError", "expand_env", "split_list", "load_questions", "load",
+]

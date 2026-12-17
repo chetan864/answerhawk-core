@@ -250,3 +250,11 @@ def detect(env=None) -> tuple[str, str]:
         return from_loc, f"language setting {loc} (time zone {tz or 'not set'})"
     why = f"time zone {tz or 'not set'}, language setting {loc or 'not set'}"
     return "GLOBAL", f"no country found ({why}), so every region's checks run"
+
+
+# The public API of this module (see answerhawk.api). Anything else may change in any release.
+__all__ = [
+    "Region", "REGIONS", "COUNTRIES", "ALIASES", "AUTO", "CHOICES", "DEFAULT",
+    "RegionError", "covers", "countries", "get", "resolve", "machine_time_zone",
+    "machine_locale", "region_from_time_zone", "region_from_locale", "detect",
+]

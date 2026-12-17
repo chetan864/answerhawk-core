@@ -316,6 +316,9 @@ def _pro_missing(args) -> int:
     what = {"golden": "answerhawk golden (golden answer sets with sign-off)",
             "serve": "answerhawk serve (the live gateway and its audit log)",
             "audit": "answerhawk audit (the gateway's audit log and compliance report)",
+            "dashboard": "answerhawk dashboard (the dashboard with its Ask box)",
+            "ask": "answerhawk ask (questions about your results, answered by rules)",
+            "chat": "answerhawk chat (opt-in AI chat about your results)",
             "license": "answerhawk license (AnswerHawk Pro licence keys)"}[args.cmd]
     raise plugins.ProRequired(args.pro_problem or plugins.missing(what))
 

@@ -429,3 +429,8 @@ def test_mismatched_pro_is_reported(monkeypatch):
     with pytest.raises(plugins.ProRequired, match="does not match"):
         plugins.require("golden")
     assert main(["golden", "verify", "x"]) == 4
+
+
+def test_pro_dashboard_commands_have_stubs():
+    from answerhawk import plugins
+    assert {"dashboard", "ask", "chat"} <= set(plugins.PRO_COMMANDS)
