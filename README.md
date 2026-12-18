@@ -191,6 +191,21 @@ CSV, JSONL or YAML. Only `question` is required.
 |---|---|
 | `ollama` | a local Ollama server |
 | `openai` | any OpenAI-compatible server: vLLM, llama.cpp, LM Studio, TGI, or a cloud API with `allow_remote: true` |
+
+**Switching to OpenAI's GPT-6.3 Astra?** Check it against your current model first:
+
+```yaml
+new:
+  provider: openai
+  url: https://api.openai.com/v1
+  model: gpt-6.3-astra
+  api_key: ${OPENAI_API_KEY}
+  temperature: null          # optional; AnswerHawk retries without temperature if a model refuses it
+  reasoning_effort: low      # optional
+options:
+  allow_remote: true         # only with approval to send these questions to OpenAI; PII is masked first
+```
+
 | `command` | your own program: reads `{"system","user"}` JSON on stdin, prints the answer |
 | `replay` | answers recorded earlier (`id,answer` CSV/JSONL, or a previous `result.json`) |
 

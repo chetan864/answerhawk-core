@@ -36,6 +36,15 @@ new:                              # the model you want to switch to
   model: my-new-model
   # api_key: ${NEW_MODEL_KEY}
 
+# Checking OpenAI's GPT-6.3 Astra before you switch to it (needs options.allow_remote: true,
+# and your bank's approval to send these questions to OpenAI; PII is masked first):
+#   provider: openai
+#   url: https://api.openai.com/v1
+#   model: gpt-6.3-astra
+#   api_key: ${OPENAI_API_KEY}
+#   temperature: null             # leave temperature out; AnswerHawk also retries without it if refused
+#   reasoning_effort: low         # optional: none, low, medium, high, xhigh, max
+
 # Recorded answers instead of a live model (capture production once, compare offline):
 #   provider: replay
 #   file: old_answers.csv         # columns id,answer  (or .jsonl, or an AnswerHawk result.json)

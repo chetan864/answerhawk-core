@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.1 (unreleased)
+
+Check OpenAI's GPT-6.3 Astra before you switch to it.
+
+- The `openai` provider works with OpenAI's own API and `gpt-6.3-astra`: url
+  `https://api.openai.com/v1`, `api_key: ${OPENAI_API_KEY}`, and `options.allow_remote: true`
+  (the bank's approval to send questions there is still needed; PII is masked first)
+- `temperature: null` leaves temperature out. If a model refuses temperature (HTTP 400 naming
+  it), AnswerHawk retries once without it and leaves it out for the rest of the run
+- `reasoning_effort` (none, minimal, low, medium, high, xhigh, max) is sent only when set
+- Replies given as content parts are joined; HTTP errors show the server's own message with
+  anything that looks like a key hidden
+- `answerhawk init` shows a commented GPT-6.3 Astra example
+- AnswerHawk Pro's chat and enforce judge use the same provider, so they work with Astra too
+- Tested against a stand-in server only; no prompt-injection guard or check changed
+
 ## 0.8.0 (unreleased)
 
 A public API for plug-ins, so AnswerHawk Pro no longer reaches into the core's private helpers.

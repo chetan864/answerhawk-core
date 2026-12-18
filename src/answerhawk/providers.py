@@ -18,6 +18,7 @@ import csv
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -69,7 +70,9 @@ class Provider:
         mv = cfg.get("model_version")
         self.model_version = " ".join(str(mv).split())[:200] if mv not in (None, "") else ""
         self.digest = ""
-        self.temperature = float(cfg.get("temperature", options.get("temperature", 0)))
+        t = cfg.get("temperature", options.get("temperature", 0))
+        # null leaves temperature out (some newer cloud models, such as gpt-6.3-astra, may refuse it)
+        self.temperature = None if t is None else float(t)
         self.timeout = float(cfg.get("timeout", options.get("timeout", 120)))
         self.retries = int(options.get("retries", 1))
 
@@ -133,7 +136,7 @@ class HTTPProvider(Provider):
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     return json.loads(r.read().decode("utf-8", "replace"))
             except urllib.error.HTTPError as e:
-                detail = e.read().decode("utf-8", "replace")[:300]
+                detail = _short_error(e.read())
                 last = ProviderError(f"{self.label}: HTTP {e.code} {detail}")
                 if e.code < 500 and e.code != 429:
                     break
@@ -141,6 +144,23 @@ class HTTPProvider(Provider):
                 last = ProviderError(f"{self.label}: {e}")
             time.sleep(min(2 ** attempt, 8))
         raise last
+
+
+_KEYLIKE = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|Bearer\s+\S+|[A-Za-z0-9_\-]{32,})")
+
+
+def _short_error(raw: bytes) -> str:
+    """The server's own error message, short, with anything that looks like a key hidden."""
+    text = (raw or b"").decode("utf-8", "replace")
+    try:
+        err = json.loads(text).get("error")
+        if isinstance(err, dict):
+            err = err.get("message") or err
+        if err:
+            text = str(err)
+    except (ValueError, AttributeError):
+        pass
+    return _KEYLIKE.sub("[hidden]", " ".join(text.split()))[:300]
 
 
 class Ollama(HTTPProvider):
@@ -167,7 +187,7 @@ class Ollama(HTTPProvider):
     def answer(self, qid, system, user):
         res = self._post("/api/chat", {
             "model": self.model, "stream": False,
-            "options": {"temperature": self.temperature},
+            "options": {"temperature": 0 if self.temperature is None else self.temperature},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }, {})
         try:
@@ -177,8 +197,22 @@ class Ollama(HTTPProvider):
 
 
 class OpenAICompatible(HTTPProvider):
+    """Chat Completions. Works with OpenAI's own API (gpt-6.3-astra and others, with
+    url https://api.openai.com/v1, api_key ${OPENAI_API_KEY} and options.allow_remote: true) and
+    with OpenAI-compatible servers inside the bank. Newer OpenAI models may refuse a temperature
+    setting: a refusal (HTTP 400) that names temperature is retried once without it and the rest of
+    the run leaves it out; "temperature: null" leaves it out from the start.
+    "reasoning_effort" (none, minimal, low, medium, high, xhigh, max) is sent only when set."""
     kind = "openai"
     default_url = "http://localhost:8000/v1"
+    EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+    def __init__(self, cfg, options):
+        super().__init__(cfg, options)
+        effort = cfg.get("reasoning_effort")
+        if effort not in (None, "") and str(effort) not in self.EFFORTS:
+            raise ProviderError(f"{self.kind}: reasoning_effort must be one of {', '.join(self.EFFORTS)}")
+        self.effort = str(effort) if effort not in (None, "") else ""
 
     def check(self):
         key = self.cfg.get("api_key") or ""
@@ -194,14 +228,28 @@ class OpenAICompatible(HTTPProvider):
         key = self.cfg.get("api_key") or ""
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        res = self._post("/chat/completions", {
-            "model": self.model, "temperature": self.temperature,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        }, headers)
+        body = {"model": self.model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        if self.effort:
+            body["reasoning_effort"] = self.effort
         try:
-            return res["choices"][0]["message"]["content"] or ""
+            res = self._post("/chat/completions", body, headers)
+        except ProviderError as e:
+            msg = str(e)
+            if "temperature" not in body or "HTTP 400" not in msg or "temperature" not in msg.lower():
+                raise
+            body.pop("temperature")
+            self.temperature = None          # remember for the rest of the run
+            res = self._post("/chat/completions", body, headers)
+        try:
+            content = res["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):
             raise ProviderError(f"{self.label}: unexpected reply shape")
+        if isinstance(content, list):        # some servers return content parts
+            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        return str(content or "")
 
 
 class Command(Provider):
