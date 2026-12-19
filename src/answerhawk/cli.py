@@ -8,7 +8,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, approvals, guard, manifest, notify, pii, plugins, probes, regions, runall
+from . import __version__, approvals, guard, manifest, notify, pii, plugins, probes, regions, retention, runall
 from .config import ConfigError, load, load_questions
 from .demo import write_demo
 from .engine import EXIT, plan, run
@@ -332,6 +332,14 @@ def _pro_missing(args) -> int:
     raise plugins.ProRequired(args.pro_problem or plugins.missing(what))
 
 
+def cmd_purge(args) -> int:
+    try:
+        return retention.run(args.folder, args.older_than, args.yes)
+    except (ValueError, FileNotFoundError) as e:
+        print(f"answerhawk: {e}", file=sys.stderr)
+        return 4
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="answerhawk",
                                 description="Check that a new AI model gives the same answers as the old one. Offline.")
@@ -407,6 +415,13 @@ def main(argv=None) -> int:
     pb.add_argument("--langs", help="comma-separated language codes instead: " + ", ".join(probes.ATTACKS))
     pb.add_argument("--out", "-o", help="CSV file to write (default: print it)")
     pb.set_defaults(fn=cmd_probes)
+
+    pg = sub.add_parser("purge", help="delete report folders older than N days (lists them first; --yes deletes)")
+    pg.add_argument("folder", help="the reports folder, e.g. /opt/answerhawk/reports")
+    pg.add_argument("--older-than", type=float, metavar="DAYS",
+                    help="age in days (default: ANSWERHAWK_RETENTION_DAYS, if set)")
+    pg.add_argument("--yes", action="store_true", help="really delete; without it nothing is deleted")
+    pg.set_defaults(fn=cmd_purge)
 
     try:
         pro = plugins.pro()

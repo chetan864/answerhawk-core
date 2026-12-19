@@ -12,5 +12,7 @@ if [[ -r /etc/answerhawk/webhook ]]; then NOTIFY=(--notify "$(cat /etc/answerhaw
 
 /opt/answerhawk/venv/bin/answerhawk run-all "$CHECKS" --out "$OUT" --quiet "${NOTIFY[@]}"
 code=$?
+# Optional retention: delete AnswerHawk report folders older than 180 days (choose your own period).
+# /opt/answerhawk/venv/bin/answerhawk purge /opt/answerhawk/reports --older-than 180 --yes
 echo "$(date -Is) answerhawk run-all exit $code, report $OUT/summary.html"
 exit $code

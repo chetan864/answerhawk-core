@@ -18,7 +18,9 @@ $CmdArgs = @("run-all", $Checks, "--out", $Out, "--quiet")
 # Verdict-only alert: put the Slack/Teams address in this machine-level variable, not in the script.
 if ($env:ANSWERHAWK_WEBHOOK) { $CmdArgs += @("--notify", $env:ANSWERHAWK_WEBHOOK) }
 
-& $Exe @Args
+& $Exe @CmdArgs
 $code = $LASTEXITCODE
+# Optional retention: delete AnswerHawk report folders older than 180 days (choose your own period).
+# & $Exe purge "C:\AnswerHawk\reports" --older-than 180 --yes
 Add-Content -Path "C:\AnswerHawk\answerhawk.log" -Value "$(Get-Date -Format o) exit $code report $Out\summary.html"
 exit $code

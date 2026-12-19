@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+Retention and deletion of report folders.
+
+- `answerhawk purge REPORTS --older-than DAYS` lists the report folders older than DAYS; add
+  `--yes` to delete them. Nothing is ever deleted without `--yes`, and nothing on a schedule
+  unless you add the command yourself
+- Only files AnswerHawk writes are deleted (`report.html`, `result.json`, `manifest.json`,
+  `summary.html`, `summary.json` and their `.enc` copies), only in folders AnswerHawk marked as
+  its report. Other files and the folders that hold them stay; symbolic links are not followed
+- `ANSWERHAWK_RETENTION_DAYS` gives a default period; the cron and Windows examples have an
+  optional purge line, commented out
+- Fixed: the Windows nightly example passed no arguments to `answerhawk run-all` (`@Args` was
+  PowerShell's own variable; it is now `@CmdArgs`)
+
 ## 0.8.1 (unreleased)
 
 Check OpenAI's GPT-6.3 Astra before you switch to it.

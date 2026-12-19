@@ -289,6 +289,26 @@ answerhawk verify answerhawk-report --hash <kept hash>        # report files unc
 * **Schedulers**: `examples/airflow_answerhawk_dag.py`, `examples/cron/answerhawk-nightly.sh`,
   `examples/windows/answerhawk-nightly.ps1` and `examples/github-actions-answerhawk.yml`.
 
+## Retention and deletion
+
+AnswerHawk deletes nothing on its own. Report folders stay until you remove them, so you decide
+how long they are kept (your bank's record-keeping rules come first).
+
+```
+answerhawk purge /opt/answerhawk/reports --older-than 180          # lists what would go; deletes nothing
+answerhawk purge /opt/answerhawk/reports --older-than 180 --yes    # deletes it
+```
+
+* Only files AnswerHawk writes are deleted: `report.html`, `result.json`, `manifest.json`,
+  `summary.html`, `summary.json` and their `.enc` copies made with a data key, and only in
+  folders that AnswerHawk's own `result.json`, `manifest.json` or `summary.json` marks as its
+  report. Other files stay, and so does a folder that still holds them.
+* A folder's age is the time its newest AnswerHawk file was written. Symbolic links are never followed.
+* `ANSWERHAWK_RETENTION_DAYS=180` gives a default for `--older-than`, for a scheduled clean-up.
+  The nightly examples have the line ready, commented out.
+* Deleting a file does not wipe it from backups or snapshots; those follow your own backup rules.
+  With AnswerHawk Pro, `answerhawk audit purge` does the same for the gateway's audit log.
+
 ## AnswerHawk Pro
 
 The parity check above is free and MIT-licensed, and works fully on its own. AnswerHawk Pro is a
