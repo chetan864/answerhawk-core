@@ -1,6 +1,8 @@
 # AnswerHawk
 
-**Switching AI models? Prove the new one gives the same answers.**
+**Switch AI models with proof, not guesswork.**
+
+Before your bank moves to a newer or cheaper AI model, get a plain answer to one question: does it still tell customers the right things? You also keep evidence for compliance.
 
 A bank's help assistant runs on one model. A newer, cheaper model comes out, and IT wants to switch.
 Nobody can say for sure that the new model still quotes the right FD rate, still mentions the
