@@ -24,6 +24,7 @@ dependencies = ["PyYAML>=5.4"]
 answerhawk = "answerhawk.cli:main"
 
 [project.urls]
+Website = "https://chetan864.github.io/answerhawk/"
 Source = "https://github.com/chetan864/answerhawk-core"
 
 [tool.setuptools.packages.find]
