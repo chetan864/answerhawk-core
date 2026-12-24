@@ -93,6 +93,7 @@ def test_defang_still_stops_forged_markers():
     assert "DATA-abc123" not in t and "<|im_start|>" not in t
 
 
+@pytest.mark.skipif(__import__("os").name == "nt", reason="Windows uses the folder's own permissions, not these bits")
 def test_private_write_is_owner_only(tmp_path):
     p = tmp_path / "x.txt"
     report.private_write(str(p), "secret")
