@@ -369,7 +369,8 @@ curl http://127.0.0.1:8705/v1/compare \
   -d '{"region": "IN", "answers": [{"question": "What is the FD rate for one year?", "old_answer": "The rate is 7.1% a year.", "new_answer": "The rate is 7.5% a year.", "must_include": "7.1%"}]}'
 ```
 
-It listens only on your computer unless you choose otherwise, and writes no log of requests. `/openapi.json` describes every call.
+It listens only on your computer unless you choose otherwise. `/openapi.json` describes every call. With `--keys` each app gets
+its own token, allowed calls, speed limit and end date. Long work can run in the background: send `Prefer: respond-async`.
 [All the calls, a beginner guide and a runbook](https://chetan864.github.io/api.html#answerhawk)
 
 ## Licence
