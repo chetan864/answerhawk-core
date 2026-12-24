@@ -1,5 +1,9 @@
 # AnswerHawk
 
+[Website](https://chetan864.github.io/answerhawk/) · [Guide and runbooks](https://chetan864.github.io/answerhawk/#guide) · [Plans](https://chetan864.github.io/answerhawk/#pricing)
+
+**Features:** [Dashboard demo](https://chetan864.github.io/answerhawk/demo/dashboard.html) · [Source tracking](https://chetan864.github.io/answerhawk/#source-tracking) · [Security](https://chetan864.github.io/answerhawk/#security)
+
 **Switch AI models with proof, not guesswork.**
 
 Before your bank moves to a newer or cheaper AI model, get a plain answer to one question: does it still tell customers the right things? You also keep evidence for compliance.
