@@ -1,4 +1,4 @@
-"""`answerhawk api`: compare model answers from your release pipeline, over a private HTTP API.
+"""`answerhawk api`: compare model answers from your release pipeline, over an HTTP API you run yourself.
 
 It compares answers you already have. It calls no AI model, so there is no prompt to inject. `answerhawk.api` is something
 else: the list of Python names that plug-ins may use."""
@@ -48,6 +48,6 @@ ROUTES = [
 
 
 def setup(sub):
-    p = sub.add_parser("api", help="run a private HTTP API, so your own systems can use AnswerHawk")
+    p = sub.add_parser("api", help="run an HTTP API on this computer, so your own systems can use AnswerHawk")
     add_arguments(p, 8705)
     p.set_defaults(fn=lambda a: serve("answerhawk", __version__, ROUTES, a, (regions.RegionError,)))
