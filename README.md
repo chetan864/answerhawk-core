@@ -355,6 +355,23 @@ Not in the free core: golden sign-off, the gateway and audit log, enforce mode a
 report, the dashboard and AI chat (AnswerHawk Pro). Not anywhere yet: routing or caching across
 models, cost tracking, a hosted dashboard, single sign-on.
 
+## Use it from your own systems (API)
+
+```
+answerhawk api
+```
+
+This starts a private API on your own computer and prints its token. From any language:
+
+```
+curl http://127.0.0.1:8705/v1/compare \
+  -H "Authorization: Bearer YOUR-TOKEN" -H "Content-Type: application/json" \
+  -d '{"region": "IN", "answers": [{"question": "What is the FD rate for one year?", "old_answer": "The rate is 7.1% a year.", "new_answer": "The rate is 7.5% a year.", "must_include": "7.1%"}]}'
+```
+
+It listens only on your computer unless you choose otherwise, and writes no log of requests. `/openapi.json` describes every call.
+[All the calls, a beginner guide and a runbook](https://chetan864.github.io/api.html#answerhawk)
+
 ## Licence
 
 MIT. See LICENSE.

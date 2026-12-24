@@ -416,6 +416,9 @@ def main(argv=None) -> int:
     pb.add_argument("--out", "-o", help="CSV file to write (default: print it)")
     pb.set_defaults(fn=cmd_probes)
 
+    from .server import setup as api_setup
+    api_setup(sub)
+
     pg = sub.add_parser("purge", help="delete report folders older than N days (lists them first; --yes deletes)")
     pg.add_argument("folder", help="the reports folder, e.g. /opt/answerhawk/reports")
     pg.add_argument("--older-than", type=float, metavar="DAYS",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 (2026-12-24)
+
+- **Private HTTP API**: `answerhawk api` lets your own systems use AnswerHawk. It listens only on this computer unless you choose
+  otherwise, needs a token, describes itself at `/openapi.json`, and writes no log of requests. No new dependencies.
+
 ## 0.9.0 (unreleased)
 
 Retention and deletion of report folders.
