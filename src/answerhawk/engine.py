@@ -13,6 +13,7 @@ from . import sources as sources_mod
 from . import trail as trail_mod
 from .compare import (APPROVED, BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED,
                       SAME, compare)
+from .config import ConfigError
 from .noise import assess, consistency
 from .providers import make
 
@@ -43,6 +44,8 @@ def _verdict(counts: dict) -> str:
         return "INCOMPLETE"
     if counts.get(REVIEW):
         return "REVIEW"
+    if not sum(counts.values()):
+        return "INCOMPLETE"               # nothing was compared, so nothing is proved
     return "MATCH"
 
 
@@ -138,6 +141,8 @@ def _ask(side: _Side, q: dict, system_prompt: str, region="IN") -> dict:
         return {"answer": None, "error": str(e), "pii_masked": masked, "security": [], "seconds": None}
     secs = round(time.perf_counter() - t0, 4)
     ans = ans if isinstance(ans, str) else str(ans)
+    if not ans.strip():
+        return {"answer": None, "error": "no answer was given", "pii_masked": masked, "security": [], "seconds": secs}
     sec = guard.scan_output(ans, side.canary, system_prompt)
     sec += guard.scan_pii_leak(ans, region, q["question"] + "\n" + q["context"])
     return {"answer": ans, "error": None, "pii_masked": masked, "security": sec, "seconds": secs}
@@ -324,6 +329,13 @@ def speed(results: list[dict]) -> dict:
     return out
 
 
+def _only(qs, only):
+    gone = [x for x in only if x not in {q["id"] for q in qs}]
+    if gone:
+        raise ConfigError(f"no question called {', '.join(gone)}")
+    return [q for q in qs if q["id"] in set(only)]
+
+
 def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> dict:
     """What a run would do, without calling any model (for --dry-run)."""
     opts = cfg["options"]
@@ -333,7 +345,7 @@ def plan(cfg: dict, only: list[str] | None = None, limit: int | None = None) -> 
     judge_p = make(cfg["judge"], opts) if cfg.get("judge") and old else None
     qs = cfg["questions"]
     if only:
-        qs = [q for q in qs if q["id"] in set(only)]
+        qs = _only(qs, only)
     if limit:
         qs = qs[:limit]
     inj = sum(1 for q in qs for t in (q["question"], q["context"]) if guard.scan_input(t))
@@ -371,7 +383,7 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
             p.check()
     qs = cfg["questions"]
     if only:
-        qs = [q for q in qs if q["id"] in set(only)]
+        qs = _only(qs, only)
     if limit:
         qs = qs[:limit]
     started = dt.datetime.now(dt.timezone.utc)

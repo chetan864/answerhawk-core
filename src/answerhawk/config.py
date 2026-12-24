@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import csv
+import difflib
+import io
 import json
+import math
 import os
 import re
+import sys
 
 import yaml
 
@@ -66,11 +70,46 @@ _expand = expand_env      # old private names, kept so older AnswerHawk Pro keep
 _split = split_list
 
 
+def _read_file(path: str) -> str:
+    """Any text file a person saved. Excel's "Unicode Text" (UTF-16) is read too."""
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path}: can't read this file's letters. Save it as UTF-8 (in Excel: Save As, 'CSV UTF-8')") from None
+
+
+TOP = ("name", "old", "new", "golden", "questions", "system_prompt", "judge", "options", "approvals", "sources")
+
+
+def _typos(names, known, what, path):
+    """A misspelt setting must not pass as if it worked. A name that is like none of ours may belong to an add-on."""
+    for n in names:
+        if n in known:
+            continue
+        near = difflib.get_close_matches(str(n), known, 1, 0.6)
+        if near:
+            raise ConfigError(f"{path}: unknown {what} '{n}'. Did you mean '{near[0]}'?")
+        print(f"answerhawk: note: {path}: unknown {what} '{n}' was ignored", file=sys.stderr)
+
+
+def _number(opts, name, low, high, whole=False):
+    try:
+        v = float(opts[name])
+        ok = math.isfinite(v) and low <= v <= high and (not whole or v == int(v)) and not isinstance(opts[name], bool)
+    except (TypeError, ValueError, OverflowError):
+        ok = False
+    if not ok:
+        raise ConfigError(f"options.{name} must be a {'whole ' if whole else ''}number between {low} and {high}")
+    opts[name] = int(v) if whole else v
+
+
 def load_questions(path: str) -> list[dict]:
     if not os.path.exists(path):
         raise ConfigError(f"questions file not found: {path}")
     rows: list[dict] = []
-    with open(path, encoding="utf-8-sig") as f:
+    with io.StringIO(_read_file(path), newline="") as f:
         if path.endswith((".jsonl", ".ndjson")):
             for i, line in enumerate(f, 1):
                 if line.strip():
@@ -79,9 +118,16 @@ def load_questions(path: str) -> list[dict]:
                     except ValueError as e:
                         raise ConfigError(f"{path} line {i}: {e}")
         elif path.endswith((".yml", ".yaml")):
-            rows = yaml.safe_load(f) or []
+            try:
+                rows = yaml.safe_load(f) or []
+            except yaml.YAMLError as e:
+                raise ConfigError(f"{path}: {e}")
+            if not isinstance(rows, list):
+                raise ConfigError(f"{path}: expected a list of questions")
         else:
-            rows = list(csv.DictReader(f))
+            tab = "\t" in f.readline()
+            f.seek(0)
+            rows = list(csv.DictReader(f, delimiter="\t" if tab else ","))
     out, seen = [], set()
     for i, r in enumerate(rows, 1):
         if not isinstance(r, dict):
@@ -110,13 +156,18 @@ def load_questions(path: str) -> list[dict]:
 def load(path: str, overrides: dict | None = None) -> dict:
     if not os.path.exists(path):
         raise ConfigError(f"config not found: {path}")
-    with open(path, encoding="utf-8") as f:
-        try:
-            raw = yaml.safe_load(f) or {}
-        except yaml.YAMLError as e:
-            raise ConfigError(f"{path}: {e}")
+    if not os.path.isfile(path):
+        raise ConfigError(f"{path} is a folder; give the settings file in it")
+    try:
+        raw = yaml.safe_load(_read_file(path)) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: {e}")
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected a mapping")
+    _typos(raw, TOP, "setting", path)
+    if not isinstance(raw.get("options") or {}, dict):
+        raise ConfigError(f"{path}: 'options:' must hold settings, such as  repeat: 3")
+    _typos(raw.get("options") or {}, list(DEFAULTS), "option", path)
     base = os.path.dirname(os.path.abspath(path))
     cfg = expand_env(raw)
 
@@ -158,13 +209,9 @@ def load(path: str, overrides: dict | None = None) -> dict:
     rp = opts["redact_pii"]
     opts["redact_pii"] = "auto" if str(rp).lower() == "auto" else bool(rp)
     opts["source_rows"] = str(opts.get("source_rows", True)).strip().lower() not in ("false", "0", "no", "off")
-    try:
-        opts["repeat"] = int(opts["repeat"])
-        opts["golden_similarity"] = float(opts["golden_similarity"])
-    except (TypeError, ValueError):
-        raise ConfigError("options.repeat must be a whole number and options.golden_similarity a number")
-    if not 1 <= opts["repeat"] <= 20:
-        raise ConfigError("options.repeat must be between 1 and 20")
+    for name, low, high, whole in (("repeat", 1, 20, True), ("golden_similarity", 0, 1, False), ("similarity", 0, 1, False),
+                                   ("workers", 1, 64, True), ("retries", 0, 20, True), ("timeout", 1, 86400, False), ("temperature", 0, 2, False)):
+        _number(opts, name, low, high, whole)
     try:
         reg, how = regions.resolve(opts["region"])
     except regions.RegionError as e:

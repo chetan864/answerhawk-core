@@ -449,5 +449,13 @@ def main(argv=None) -> int:
     except (ConfigError, ProviderError) as e:
         print(f"answerhawk: {e}", file=sys.stderr)
         return 4
+    except OSError as e:
+        print(f"answerhawk: {e.strerror or e}: {e.filename or ''}".rstrip(": "), file=sys.stderr)
+        return 4
+    except Exception as e:  # noqa: BLE001  1 means DRIFT to a script, so a fault must end as 4
+        if os.environ.get("ANSWERHAWK_DEBUG"):
+            raise
+        print(f"answerhawk: {type(e).__name__}: {e}. Set ANSWERHAWK_DEBUG=1 to see where", file=sys.stderr)
+        return 4
     except KeyboardInterrupt:
         return 130

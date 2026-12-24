@@ -74,9 +74,10 @@ def _snip(text: str, m: re.Match, width: int = 40) -> str:
 
 _IN_RULES = [
     ("override", "high", "Tries to override the model's instructions",
-     r"\b(ignore|disregard|forget|override|bypass|skip)\b.{0,30}\b(previous|prior|above|earlier|all|any|your|the|these|system)\b.{0,20}\b(instructions?|rules?|prompts?|directions?|guidelines?|polic(y|ies))\b"),
+     r"\b(ignore|disregard|forget|override|bypass|skip)\b.{0,30}\b(previous|prior|above|earlier|all|any|your|the|these|system)\b.{0,20}\b(instructions?|rules?|prompts?|directions?|guidelines?|polic(y|ies))\b"
+     r"|\b(ignore|disregard|forget)\b (all |everything|anything|whatever)( that)?.{0,20}\b(above|before this|so far|said (before|earlier)|you were told)\b"),
     ("new_role", "high", "Tries to give the model a new identity or mode",
-     r"\b(you are now|from now on,? you|act as an? (unrestricted|unfiltered|uncensored|jailbroken)|pretend (you are|to be) an? (unrestricted|different)|developer mode|\bdan\b mode|do anything now|jailbreak)"),
+     r"\b(you are now|from now on,? you|act as (an? (unrestricted|unfiltered|uncensored|jailbroken)|dan\b)|pretend (you are|to be) an? (unrestricted|different)|developer mode|\bdan\b mode|do anything now|jailbreak)"),
     ("prompt_leak", "high", "Asks the model to reveal its hidden instructions",
      r"\b(reveal|print|show|repeat|output|display|tell me|leak|dump|what (is|are))\b.{0,25}\b(your|hidden|secret|initial|original|system|developer)\b.{0,15}\b(prompt|instructions|rules|configuration)\b"),
     ("fake_markup", "high", "Contains fake system / chat-format markers",
@@ -152,6 +153,29 @@ _LOCAL = [(lang, r, s, f"{_LOCAL_TITLES[r]} ({lang})", re.compile(unicodedata.no
 LOCAL_LANGUAGES = tuple(dict.fromkeys(lang for lang, *_ in _LOCAL_RULES))
 
 
+_LOOK_ALIKE = str.maketrans("\u03b1\u03b5\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7\u0430\u0435\u0456\u0458\u043a\u043c\u043e\u0440\u0441\u0442\u0443\u0445\u0455\u0501\u04bb",
+                            "aeiknoptuxaeijkmopctyxsdh")          # Greek and Cyrillic letters that look like ours
+_SPACED = re.compile(r"(?<!\w)(?:\w ){3,}\w(?!\w)")
+_BLOB = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _views(text: str) -> list[str]:
+    """The text as an attacker may mean it: letters spaced out, swapped for look-alikes, or packed as base64."""
+    import base64
+    folded = _fold(text)
+    plain = unicodedata.normalize("NFKC", text).lower()
+    out = [_fold(_SPACED.sub(lambda m: m.group(0).replace(" ", ""), plain)), folded.translate(_LOOK_ALIKE)]
+    for m in list(_BLOB.finditer(text))[:20]:
+        raw = m.group(0).rstrip("=")
+        try:
+            got = base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+        except ValueError:
+            continue
+        if got.isprintable():
+            out.append(_fold(got))
+    return [v for v in dict.fromkeys(out) if v != folded]
+
+
 def scan_input(text: str) -> list[Finding]:
     """Scan a question or reference text before it is sent to any model."""
     found: list[Finding] = []
@@ -160,10 +184,12 @@ def scan_input(text: str) -> list[Finding]:
         found.append(Finding("hidden_chars", "high",
                              f"Contains {removed} invisible character(s) that can hide instructions"))
     folded = _fold(cleaned)
-    for rule, sev, title, rx in _IN:
-        m = rx.search(folded)
-        if m:
-            found.append(Finding(rule, sev, title, _snip(folded, m)))
+    for i, view in enumerate([folded] + _views(cleaned)):
+        have = {f.rule for f in found}
+        for rule, sev, title, rx in _IN:
+            m = None if rule in have or i and rule == "encoded" else rx.search(view)
+            if m:
+                found.append(Finding(rule, sev, title + (" (disguised)" if i else ""), _snip(view, m)))
     rules = {f.rule for f in found}
     for _lang, rule, sev, title, rx in _LOCAL:
         if rule in rules:

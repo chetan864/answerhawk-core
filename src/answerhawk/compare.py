@@ -143,9 +143,19 @@ def _num(d: Decimal) -> str:
     return v
 
 
-_WORD_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
-             "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
-_WORD_TENURE = re.compile(r"\b(" + "|".join(_WORD_NUM) + r")([\s-]+(?:years?|months?|weeks?|days?)\b)", re.I)
+_UNITS = {w: i for i, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), 1)}
+_TENS = {w: i * 10 for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+_WORD_NUM = {**_UNITS, **_TENS}
+_ONES = "|".join(sorted((w for w, n in _UNITS.items() if n < 10), key=len, reverse=True))
+_WORD_TENURE = re.compile(r"\b(?:(" + "|".join(_TENS) + r")(?:[\s-](" + _ONES + r"))?|(" + "|".join(sorted(_UNITS, key=len, reverse=True))
+                          + r"))([\s-]+(?:years?|months?|weeks?|days?|hours?|percent|per\s?cent|lakhs?|crores?|thousand|million|billion"
+                          r"|rupees|dollars|euros)\b)", re.I)
+
+
+def _word_number(m) -> str:
+    tens, one, small, unit = m.groups()
+    return str(_TENS[tens.lower()] + (_UNITS[one.lower()] if one else 0) if tens else _UNITS[small.lower()]) + unit
 
 
 def _cur(token: str | None, reg) -> str:
@@ -173,7 +183,7 @@ def figures(text: str, region="IN") -> list[str]:
     The region sets numeric date order, what "$" means and the number style (see regions.py)."""
     reg = regions.get(region)
     t = _LIST_MARK.sub(" ", text or "")
-    t = _WORD_TENURE.sub(lambda m: str(_WORD_NUM[m.group(1).lower()]) + m.group(2), t)
+    t = _WORD_TENURE.sub(_word_number, t)
     out, t = _dates(t, reg.date_order)
     eu = reg.number_style == "eu"
     for m in (_NUM_EU if eu else _NUM).finditer(t):
@@ -205,8 +215,111 @@ def figures(text: str, region="IN") -> list[str]:
         elif u == "w":
             d, u = d * 7, "d"
         c = _cur(cur, reg) if cur else _cur(suffix, reg)
-        out.append(f"{c + ' ' if c else ''}{_num(d)}{u}")
+        minus = "-" if d and _MINUS.search(t[:m.start()]) else ""
+        out.append(f"{c + ' ' if c else ''}{minus}{_num(d)}{u}")
     return out
+
+
+_MINUS = re.compile(r"(?:^|[\s(:=])[-\u2212]$")              # "-0.5%", not "5-7%" and not a list mark
+_PERIOD = re.compile(r"\s*(?:/|per\b|an?\b|each\b|every\b)\s*(day|week|month|quarter|year|annum|hour)\b|\s*(daily|weekly|monthly|quarterly|"
+                     r"yearly|annually)\b|\s*(p\.?a\.?)(?!\w)", re.I)
+_PERIOD_NAME = {"daily": "day", "weekly": "week", "monthly": "month", "quarterly": "quarter", "yearly": "year", "annually": "year",
+                "annum": "year"}
+_CODE = re.compile(r"\b(?=[A-Z0-9-]*[A-Z])(?=(?:[A-Z-]*\d){3})[A-Z0-9][A-Z0-9-]{5,}\b")          # IFSC, form and policy codes
+_COMMON = set("the a an and or of for to in on at is are was be as by with it its your you our we per this that pays pay".split())
+
+
+def _figure_places(text: str, reg) -> list[tuple[str, str, frozenset]]:
+    """(figure, the period named after it, the words just before it) for each figure, in the order they appear."""
+    t = _WORD_TENURE.sub(_word_number, _LIST_MARK.sub(" ", text or ""))
+    out, end = [], 0
+    for m in (_NUM_EU if reg.number_style == "eu" else _NUM).finditer(t):
+        got = figures(m.group(0), reg)
+        if len(got) != 1:
+            continue
+        p = _PERIOD.match(t, m.end())
+        word = next((g for g in p.groups() if g), "").lower() if p else ""
+        before = re.split(r"[.!?;]\s", t[end:m.start()])[-1]
+        out.append((got[0], "year" if word[:1] == "p" else _PERIOD_NAME.get(word, word), frozenset(words(before)) - _COMMON))
+        end = m.end()
+    return out
+
+
+def _moved_figures(old: str, new: str, reg) -> list[str]:
+    """The same figures, but attached to something else: 3% and 7% swapped, or 500 a month become 500 a day."""
+    a, b = _figure_places(old, reg), _figure_places(new, reg)
+    out = []
+    pa, pb = {}, {}
+    for places, into in ((a, pa), (b, pb)):
+        for fig, period, _ in places:
+            into.setdefault(fig, set()).add(period)
+    for fig in pa:
+        x, y = pa[fig] - {""}, pb.get(fig, set()) - {""}
+        if x and y and x != y:
+            out.append(f"{fig} per {format_set(x)} is now per {format_set(y)}")
+    wa, wb = ({f: w for f, _, w in side} for side in (a, b))
+    figs = [f for f in wa if f in wb]
+    if len(wa) == len(a) and len(wb) == len(b):                        # each figure appears once, so its place is clear
+        for i, f in enumerate(figs):
+            for g in figs[i + 1:]:
+                if wa[f] != wa[g] and _near(wa[f], wb[g]) > _near(wa[f], wb[f]) and _near(wa[g], wb[f]) > _near(wa[g], wb[g]):
+                    out.append(f"Figures swapped: {f} and {g}")
+    return out
+
+
+def _near(a, b) -> float:
+    return len(a & b) / len(a | b) if a | b else 1.0
+
+
+# Opposites. If the rest of a sentence stays the same and one of these turns round, the meaning has turned round.
+_OPPOSITES = [("before", "after"), ("minimum", "maximum"), ("min", "max"), ("at least", "at most"), ("more", "less"), ("more", "fewer"),
+              ("above", "below"), ("over", "under"), ("increase", "decrease"), ("increases", "decreases"), ("higher", "lower"),
+              ("highest", "lowest"), ("free", "charged"), ("free", "chargeable"), ("allowed", "prohibited"), ("allowed", "forbidden"),
+              ("allowed", "disallowed"), ("permitted", "prohibited"), ("eligible", "ineligible"), ("taxable", "exempt"), ("open", "closed"),
+              ("with", "without"), ("include", "exclude"), ("includes", "excludes"), ("including", "excluding"), ("inclusive", "exclusive"),
+              ("credit", "debit"), ("credited", "debited"), ("approve", "reject"), ("approved", "rejected"), ("accept", "decline"),
+              ("accepted", "declined"), ("always", "never"), ("all", "none"), ("mandatory", "optional"), ("required", "optional"),
+              ("compulsory", "optional"), ("valid", "invalid"), ("fixed", "floating"), ("safe", "unsafe"), ("possible", "impossible"),
+              ("legal", "illegal"), ("covered", "uncovered"), ("insured", "uninsured"), ("secured", "unsecured"), ("refundable", "non refundable")]
+_NEGATIVE = re.compile(r"\b(?:not|no|never|cannot|\w+n't|cant|wont|dont|unable|neither|nor|none)\b")
+_NOT_NEGATIVE = re.compile(r"\b(?:not only|no later than|no more than|no less than|no sooner than|no problem|no doubt|no\.? \d)")
+
+
+def _sentences(text: str) -> list[str]:
+    t = (text or "").replace("\u2019", "'").replace("\u02bc", "'").lower()
+    return [s for s in re.split(r"(?<=[.!?])\s+|\n+", t) if re.search(r"\w", s)]
+
+
+def _turned_round(old: str, new: str) -> list[str]:
+    """Sentences that kept their words but turned their meaning round: yes to no, before to after, minimum to maximum."""
+    out, news = [], _sentences(new)
+    if len(news) > 200:
+        return out
+    for a in _sentences(old)[:200]:
+        wa = words(a)
+        if len(wa) < 3:
+            continue
+        b, near = None, 0.74
+        for s in news:
+            r = difflib.SequenceMatcher(None, wa, words(s), autojunk=False)
+            if r.real_quick_ratio() > near and r.ratio() > near:
+                b, near = s, r.ratio()
+        if b is None:
+            continue
+        na, nb = (bool(_NEGATIVE.search(_NOT_NEGATIVE.sub(" ", x))) for x in (a, b))
+        if na != nb:
+            # the same point may be made in another sentence: "Never share it. Staff will not ask." said as one
+            say, neg = (a, news) if na else (b, _sentences(old))
+            key = set(words(say)) - _COMMON
+            if any(_NEGATIVE.search(_NOT_NEGATIVE.sub(" ", s)) and len(key & set(words(s))) * 2 >= len(key) for s in neg):
+                continue
+            out.append("The new answer says no where the old one said yes" if nb else "The new answer says yes where the old one said no")
+        pa, pb = (f" {normalise(x)} " for x in (a, b))
+        for x, y in _OPPOSITES:
+            for p, q in ((x, y), (y, x)):
+                if na == nb and f" {p} " in pa and f" {q} " not in pa and f" {q} " in pb and f" {p} " not in pb:
+                    out.append(f"'{p}' became '{q}'")
+    return list(dict.fromkeys(out))[:5]
 
 
 def normalise(text: str) -> str:
@@ -234,7 +347,7 @@ def similarity(a: str, b: str) -> float:
 
 def refuses(text: str) -> bool:
     """Does the answer decline (refuse, or say it does not have the information)?"""
-    t = text or ""
+    t = (text or "").replace("\u2019", "'").replace("\u02bc", "'")          # most chat models write curly apostrophes
     return bool(_REFUSAL.search(t) or _REFUSAL_LOCAL.search(t))
 
 
@@ -305,6 +418,11 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
     reasons: list[dict] = []
     hard = improved = False
 
+    if not (old or "").strip() or not (new or "").strip():
+        who = "Neither model" if not (old or "").strip() and not (new or "").strip() else "The old model" if not (old or "").strip() else "The new model"
+        return {"status": ERROR, "reasons": [{"kind": "error", "severity": "hard", "text": f"{who} gave {'an' if who[0] == 'N' else 'no'} answer"}],
+                "similarity": 0.0, "figures": {"old": [], "new": []}, "refusal": {"old": False, "new": False}}
+
     def add(kind, severity, text, phrase=None):
         nonlocal hard
         r = {"kind": kind, "severity": severity, "text": text}
@@ -342,6 +460,15 @@ def compare(q: dict, old: str, new: str, threshold: float = 0.55,
             add("figures", "hard", f"New answer drops figure(s): {format_set(dropped)}")
         else:
             add("figures", "hard", f"New answer adds figure(s): {format_set(added)}")
+
+    if not (ro or rn):
+        for text in _moved_figures(old, new, reg):
+            add("figures", "hard", text)
+        co, cn = set(_CODE.findall(old or "")), set(_CODE.findall(new or ""))
+        if co != cn and co and cn:
+            add("figures", "hard", f"A code changed: old says {format_set(co - cn)}, new says {format_set(cn - co)}")
+        for text in _turned_round(old, new):
+            add("meaning", "soft", text + ". A person should read both")
 
     # number style the region's customers would not expect
     if not (ro or rn):
