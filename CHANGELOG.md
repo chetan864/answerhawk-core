@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0 (2026-12-25)
+
+- **Switch score**: one number from 0 to 100 beside the verdict, the way Google and Netflix judge a release with Kayenta.
+  Questions can carry a `weight` and be marked `critical`; a critical question that changes fails the score on its own.
+  Set the lines with `switch_pass` and `switch_marginal`. The verdict and exit codes are unchanged.
+
 ## 0.9.1 (2026-12-24)
 
 - **Private HTTP API**: `answerhawk api` lets your own systems use AnswerHawk. It listens only on this computer unless you choose
