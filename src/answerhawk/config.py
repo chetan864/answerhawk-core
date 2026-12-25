@@ -30,6 +30,8 @@ DEFAULTS = {
     "notify": None,          # Slack / Teams / webhook address for a verdict-only alert (notify.py)
     "notify_kind": None,     # slack | teams | json; guessed from the address when left out
     "source_rows": True,     # show the changed rows of text/CSV sources in the trail (trail.py)
+    "switch_pass": 95,       # switch score (0-100) at or above this: PASS (switchscore.py)
+    "switch_marginal": 75,   # below this: FAIL; in between: MARGINAL, a person decides
 }
 
 
@@ -105,6 +107,19 @@ def _number(opts, name, low, high, whole=False):
     opts[name] = int(v) if whole else v
 
 
+def _weight(v, path: str, qid: str) -> float:
+    """How much a question counts in the switch score (default 1)."""
+    if v is None or str(v).strip() == "":
+        return 1.0
+    try:
+        w = float(v)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{path}: question {qid!r} weight must be a number") from None
+    if not (0 <= w <= 1000):
+        raise ConfigError(f"{path}: question {qid!r} weight must be between 0 and 1000")
+    return w
+
+
 def load_questions(path: str) -> list[dict]:
     if not os.path.exists(path):
         raise ConfigError(f"questions file not found: {path}")
@@ -147,6 +162,8 @@ def load_questions(path: str) -> list[dict]:
             "must_include": split_list(r.get("must_include")),
             "must_not_include": split_list(r.get("must_not_include")),
             "sources": split_list(r.get("sources")),
+            "weight": _weight(r.get("weight"), path, qid),
+            "critical": str(r.get("critical") or "").strip().lower() in ("1", "true", "yes", "y", "x"),
         })
     if not out:
         raise ConfigError(f"{path}: no questions found (need a 'question' column)")
@@ -210,8 +227,11 @@ def load(path: str, overrides: dict | None = None) -> dict:
     opts["redact_pii"] = "auto" if str(rp).lower() == "auto" else bool(rp)
     opts["source_rows"] = str(opts.get("source_rows", True)).strip().lower() not in ("false", "0", "no", "off")
     for name, low, high, whole in (("repeat", 1, 20, True), ("golden_similarity", 0, 1, False), ("similarity", 0, 1, False),
-                                   ("workers", 1, 64, True), ("retries", 0, 20, True), ("timeout", 1, 86400, False), ("temperature", 0, 2, False)):
+                                   ("workers", 1, 64, True), ("retries", 0, 20, True),
+                                   ("switch_pass", 0, 100, False), ("switch_marginal", 0, 100, False), ("timeout", 1, 86400, False), ("temperature", 0, 2, False)):
         _number(opts, name, low, high, whole)
+    if opts["switch_marginal"] > opts["switch_pass"]:
+        raise ConfigError("options.switch_marginal must not be above options.switch_pass")
     try:
         reg, how = regions.resolve(opts["region"])
     except regions.RegionError as e:

@@ -86,6 +86,10 @@ def text_summary(res: dict, show_all: bool = False) -> str:
         who = "old varied on {}, new on {}".format(nz["old_varies"], nz["new_varies"]) if res.get("old") \
             else "new varied on {}".format(nz["new_varies"])
         out.append(f"🔁 Noise baseline: each question asked {nz['repeat']} times per model; {who} question(s)")
+    from .switchscore import line as switch_line
+    cl = switch_line(res.get("switch_score"))
+    if cl:
+        out.append(cl)
     sl = speed_line(res.get("speed"))
     if sl:
         out.append("⏱  " + sl)

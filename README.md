@@ -169,6 +169,25 @@ for a human look, because customers there may misread it.
 answerhawk compare parity.yml --region US
 ```
 
+## Switch score: one number for the model risk meeting
+
+Google and Netflix decide whether a new release goes live with Kayenta, their open canary
+analysis tool: each metric of the new version is compared with the old, the results become a
+weighted score from 0 to 100, and the score lands in pass, marginal (a person decides) or fail.
+AnswerHawk does the same with your questions as the metrics:
+
+```
+🚦 Switch score 92.5/100: MARGINAL (pass at 95, marginal at 75). A person should read the flagged answers and decide.
+```
+
+- Same, reworded, improved or approved answers count fully, REVIEW counts half, CHANGED counts nothing.
+- Errors and blocked questions are left out of the score and named, since nothing was proved.
+- Add `weight` (default 1) and `critical` (yes) columns to your questions file. A critical question
+  that changes fails the score on its own, whatever the number, for example the FD rate.
+- Set the lines with `options: {switch_pass: 95, switch_marginal: 75}`.
+
+The score sits beside the verdict and doesn't change it or the exit codes. It's in result.json as `switch_score`.
+
 ## Your first real comparison
 
 ```

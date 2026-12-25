@@ -9,6 +9,7 @@ import sys
 import time
 
 from . import __version__, approvals as approvals_mod, guard, judge as judge_mod, pii, plugins
+from . import switchscore as switch_mod
 from . import sources as sources_mod
 from . import trail as trail_mod
 from .compare import (APPROVED, BLOCKED, CHANGED, ERROR, IMPROVED, OK_STATUSES, REVIEW, REWORDED,
@@ -407,6 +408,8 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     verdict = _verdict(counts)
+    switch = switch_mod.score(qs, results, float(opts.get("switch_pass", 95)),
+                              float(opts.get("switch_marginal", 75)))
     golden = cfg.get("golden")
     texts = VERDICT_TEXT_GOLDEN if golden and not old else VERDICT_TEXT
     sec_count = sum(1 for r in results if r["input_security"] or
@@ -426,6 +429,7 @@ def run(cfg: dict, only: list[str] | None = None, limit: int | None = None, prog
         "counts": counts, "ok": sum(counts.get(s, 0) for s in OK_STATUSES),
         "total": len(results), "security_flags": sec_count,
         "verdict": verdict, "verdict_text": texts[verdict],
+        "switch_score": switch,
         "questions": results,
         "speed": speed(results),
         "warnings": [w for p in (old.p if old else None, new.p, judge_p) if p is not None
