@@ -9,6 +9,7 @@ import os
 import sys
 
 from . import __version__, approvals, guard, manifest, notify, pii, plugins, probes, regions, retention, runall
+from . import feedback
 from .config import ConfigError, load, load_questions
 from .demo import write_demo
 from .engine import EXIT, plan, run
@@ -340,7 +341,7 @@ def cmd_purge(args) -> int:
         return 4
 
 
-def main(argv=None) -> int:
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="answerhawk",
                                 description="Check that a new AI model gives the same answers as the old one. Offline.")
     p.add_argument("--version", action="version", version=f"AnswerHawk {__version__}")
@@ -459,3 +460,9 @@ def main(argv=None) -> int:
         return 4
     except KeyboardInterrupt:
         return 130
+
+
+def main(argv=None):
+    code = _main(argv)
+    feedback.after_run(argv, code)   # one feedback line for a person at a terminal; sends nothing
+    return code

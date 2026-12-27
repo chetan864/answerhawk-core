@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1 (2026-12-27)
+
+- **Feedback line**: after a normal run at a terminal, one line on stderr links to the GitHub issues page so you can
+  say what worked, broke or is missing. Nothing is sent and nothing is collected. It stays off with `--json` or
+  `--quiet`, in CI, when output isn't a terminal, and when `ANSWERHAWK_NO_FEEDBACK=1` (or `HAWK_NO_FEEDBACK=1`) is set.
+
 ## 0.10.0 (2026-12-25)
 
 - **Switch score**: one number from 0 to 100 beside the verdict, the way Google and Netflix judge a release with Kayenta.

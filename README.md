@@ -392,6 +392,14 @@ It listens only on your computer unless you choose otherwise. `/openapi.json` de
 its own token, allowed calls, speed limit and end date. Long work can run in the background: send `Prefer: respond-async`.
 [All the calls, a beginner guide and a runbook](https://chetan864.github.io/api.html#answerhawk)
 
+## Feedback
+
+After a normal run at a terminal, AnswerHawk prints one line on stderr with a link to
+[its GitHub issues page](https://github.com/chetan864/answerhawk-core/issues), where you can say what worked, what broke
+or what you'd want next. That's all it does: it makes no network call and sends nothing. The line stays off with
+`--json` or `--quiet`, in CI, and when output goes to a file or pipe. To turn it off, set `ANSWERHAWK_NO_FEEDBACK=1`
+(or `HAWK_NO_FEEDBACK=1` for every Hawk tool).
+
 ## Licence
 
 MIT. See LICENSE.
